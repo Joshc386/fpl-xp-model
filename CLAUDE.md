@@ -12,7 +12,10 @@ A Python pipeline that predicts FPL expected points (xP) for every Premier Leagu
 ## How work is organised
 The main session orchestrates: it plans, writes each subagent's task, reads every report, and is the only place a contract change is approved. Agents: data-engineer, expected-points-modeller, model-validator, optimiser, excel-builder, plus the global `qa` and `code-reviewer` agents (`~/.claude/agents/`).
 
-* One task per subagent call. Subagents start cold, so each task message states the task, the phase, the brief sections to read, the files in scope and what "done" means.
+* One task of 2–3 items per subagent call. Subagents start cold, so each task message states the task, the phase, the brief sections to read, the files in scope and what "done" means.
+* One task per main session. At about 100k context (25%), finish the current step and hand off with `/handoff`.
+* The main session reads agents' reports, not code, apart from the targeted reads it needs to write exact file:function pointers.
+* Long jobs (backtest re-runs, the full suite) run in the main session, in the background. Build and fix tasks end at "the affected tests pass"; verdict tasks still run their own backtest.
 * Work in the phase order of brief section 13. A phase starts only after the previous phase's acceptance criteria are checked: by the model-validator for phases 2 and 3, by QA for phases 1, 4 and 5. The agent that did the work never signs off its own phase.
 * Never forward the expected-points-modeller's report or reasoning to the model-validator. Give it only its task, the commit to test and the brief.
 * Only the excel-builder writes to excel/. The main session owns config/scoring.yaml (fill it from the official 2026/27 FPL rules and cite the source in docs/decisions.md).
@@ -20,7 +23,7 @@ The main session orchestrates: it plans, writes each subagent's task, reads ever
 **Contract changes:** an agent proposes in its report; the main session approves or rejects; on approval update docs/data_contract.md (and the brief if affected) and log it in docs/decisions.md *before* any code changes; tell dependent agents in their next task message.
 
 ## Conventions
-* Python 3.13, pandas, pytest. Run `pytest` before reporting a task done.
+* Python 3.13, pandas, pytest. Agents run the tests their task names before reporting done; the main session runs the full suite.
 * No hardcoded constants: points values in config/scoring.yaml, model settings in config/model.yaml, optimiser settings in config/optimiser.yaml.
 * Money is £0.1m units internally, £m to one decimal place in output. Times are UTC ISO 8601. Columns are snake_case.
 * Outside the data-engineer's own code, read data only through `load_as_of` in src/fpl/features.py.
