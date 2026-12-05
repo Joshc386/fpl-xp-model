@@ -93,3 +93,21 @@ minutes:
   # team-doubles (408 player rows), 0.043; the derivation is in the task 5 report, kept out of
   # the log for the validator's independence. Small sample; revisit with its diagnostics.
   second_fixture_discount: 0.04
+
+# The attack component, part 1 (brief 6.3, task 7a; models/attack.py): each player's share of
+# his club's non-penalty xG and xA while he is on the pitch, shrunk toward a position-and-team
+# prior.
+attack:
+  # The provider's xG for every penalty attempt, verified in shots.csv for 2025/26 and 2026/27
+  # (brief 6.3). Own npxG = fact_player_match.xg - (pens_scored + pens_missed) * penalty_xg.
+  penalty_xg: 0.7884
+  # k, in minutes: share = (own + k' * prior) / (team on the pitch + k'), where k' is this many
+  # minutes of the club's play in xG (xA for the xA share) at the club's season-to-date rate per
+  # minute. The club-position prior is shrunk toward the league position share with the same k.
+  # Rule: the value of the grid 0, 45, 90, 180, 270, 360, 450, 540, 720, 900, 1350, 1800, 2700,
+  # 5400 with the lowest sum of the npxG and xA squared errors (each relative to its own best)
+  # when every 2025/26 backtest read as-of 1-37 predicts each player's npxG and xA in the next
+  # five gameweeks as share x his realised team npxG (xA) on the pitch. 2025/26 only; never
+  # 2026/27, the holdout. One k for both: the npxG optimum is 900-1350 and xA's 720-900, and the
+  # curve is flat there (within 0.3%). The run was a one-off script; figures in the task 7a report.
+  prior_minutes: 900
