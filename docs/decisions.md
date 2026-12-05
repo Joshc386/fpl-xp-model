@@ -3830,3 +3830,13 @@ The main session checked each question against upstream's git history first. Jos
   3. **Team xA on the pitch is shot-timed:** team match xA × (team npxG on the pitch ÷ team npxG in the match), minutes ÷ 90 when the team had no npxG. Shot data can't give team xA: assisted-shot xG is 461.4 against 680.1 xA in 2025/26, correlation 0.65 per team-match.
   4. **The assists map is one league-wide ratio,** Σ `fpl_assists` ÷ Σ xA, point-in-time, pooled only within the same assist rules: 2026/27 reads pool 2025/26 and 2026/27; 2025/26 reads use 2025/26 alone; 2024/25 never feeds it. A ratio per position waits for a position bias in the validator's diagnostics.
 - **Accepted:** early 2025/26 reads rest on few gameweeks (about ±12% on the ratio at as-of 3); the holdout pools a full season.
+
+### 2026-12-05: main - task 7a built; four calls for 7b and 7c (Josh)
+- **7a (attack shares):** `attack_shares(season, as_of_gw, mode)` in `src/fpl/models/attack.py`, one row per player with season-to-date shrunk npxG and xA shares (an intermediate, not the hand-off). Config `attack.penalty_xg: 0.7884`, `attack.prior_minutes: 900`, chosen on 2025/26 only (error flat from 720 to 1,350; no shrinkage 17-20% worse). The prior reading (club-position pooled share, shrunk toward the league position share) is written into brief 6.3.
+- **Found:** in 2026/27, players' own npxG from `fact_player_match` runs 1.5% above the shot table (277.7 vs 273.5 xG at as-of 10; main session rechecked), so some clubs' shares sum above 1 (up to 1.105).
+- **Josh took the main session's four recommendations (brief 6.3 and the plan updated):**
+  1. **Shares are rescaled per club-fixture** so Σ share × `exp_minutes` ÷ 90 = 1, for npxG and xA separately (7b). Cost: it can hide minutes-model errors.
+  2. **A club's expected xA = λ^np × (league xA ÷ league npxG),** point-in-time; expected FPL assists = xA share × m ÷ 90 × club expected xA × the assists ratio (7b).
+  3. **The early-season blend is task 7c,** after 7b. 2025/26 reads get it only once task 2 loads 2024/25, so the development window won't test it until then.
+  4. **`fpl.models.attack_tune`** (logs only) makes k's rule reproducible, in 7c.
+- **Accepted for the validator's diagnostics:** a backup inherits his club's position prior (Beto 0.391 after 31 minutes in 2026/27); a mid-season mover keeps both clubs' history.
