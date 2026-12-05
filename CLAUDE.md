@@ -10,7 +10,7 @@ A Python pipeline that predicts FPL expected points (xP) for every Premier Leagu
 * If code, an agent file and the brief disagree, the brief wins. Flag the conflict; never resolve it silently.
 
 ## How work is organised
-The main session orchestrates: it plans, writes each subagent's task, reads every report, and is the only place a contract change is approved. Agents: data-engineer, expected-points-modeller, model-validator, optimiser, excel-builder, plus the global QA and Code Review agents.
+The main session orchestrates: it plans, writes each subagent's task, reads every report, and is the only place a contract change is approved. Agents: data-engineer, expected-points-modeller, model-validator, optimiser, excel-builder, plus the global `qa` and `code-reviewer` agents (`~/.claude/agents/`).
 
 * One task per subagent call. Subagents start cold, so each task message states the task, the phase, the brief sections to read, the files in scope and what "done" means.
 * Work in the phase order of brief section 13. A phase starts only after the previous phase's acceptance criteria are checked: by the model-validator for phases 2 and 3, by QA for phases 1, 4 and 5. The agent that did the work never signs off its own phase.
