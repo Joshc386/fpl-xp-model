@@ -3843,3 +3843,11 @@ The main session checked each question against upstream's git history first. Jos
 
 ### 2026-12-05: main - attack hand-off pinned before task 7b (contract change)
 - **Contract, "Component hand-offs":** `attack(season, as_of_gw, mode)` returns the `player_minutes` rows with `team_id`, `xg`, `xa`, `xp_goals`, `xp_assists`. `xa` is expected FPL assists, as brief 6.3 defines "expected assists"; bonus (task 9) reads it as such. Why: the old row named columns only, with no rows or meaning, and 7a's `attack_shares` already uses `npxg`/`xa` for season-to-date totals, so the hand-off had to be unambiguous before 7b. `attack_shares` stays internal.
+
+### 2026-12-05: model - attack v1 part 2: fixture expectations (task 7b)
+- **Built:** `attack(season, as_of_gw, mode)` in `src/fpl/models/attack.py`, per the contract hand-off: the `player_minutes` rows with `team_id`, `xg`, `xa` (expected FPL assists), `xp_goals`, `xp_assists`. Pure core `attack_from_history`; the wrapper loads the history once and reuses the team-goals and minutes cores.
+- **Config:** `attack.assist_rules_from: "2025-2026"`, the first season of the current FPL assist rules.
+- **League rates:** own goals from `fact_player_gw.own_goals` (the shot table misses most 2025/26 own goals); each rate counts only gameweeks whose Premier League fixtures are all finished (own-goal rate) or all complete (the xA rates). At 2025/26 as-of 38: own-goal rate 0.0383 (40 / 1,045), assists ratio 1.3852 (942 / 680.05), xA ÷ npxG 0.6894 (main session rechecked all three).
+- **Rescaling:** a club-fixture whose Σ share × m/90 is 0 hands its λ^np to no one.
+- **Penalty duty (Josh, brief 6.3 updated):** one chain over every listed taker, P = p × Π(1 − p) over the takers above him. Why: FPL doesn't renumber `pen_order`, and 182 of 700 club-fixtures in the 2025/26 as-of 3-37 next-gameweek reads have no squad player at order 1; none had no taker. Rejected: min(p₂, 1 − p₁), which breaks below second place and overstates a second taker when both rotate.
+- **Totals (2025/26 as-of 3-37, next gameweek only; not a verdict):** Σ `xg` 909.4 against 929 FPL goals (−2.1%); Σ `xa` 840.2 against 870 FPL assists (−3.4%). Part of the gap is players no longer in `dim_player`. For the validator's diagnostics alongside team goals.

@@ -13,12 +13,21 @@ import pytest
 
 from fpl.features import load_as_of
 from fpl.ingest import ROOT, load_config, upstream_data_dir
-from fpl.models import attack
-from fpl.models.attack import OUT_COLUMNS, attack_shares, player_match_history
+from fpl.models import attack, elo, minutes
+from fpl.models.attack import (
+    FIXTURE_COLUMNS,
+    OUT_COLUMNS,
+    attack_shares,
+    league_rates,
+    player_match_history,
+)
 from fpl.models.elo import model_config
+from fpl.models.team_goals import team_goals
 
 CFG = load_config(ROOT / "config" / "pipeline.yaml")
 PENALTY_XG = float(model_config()["attack"]["penalty_xg"])
+RULES_FROM = str(model_config()["attack"]["assist_rules_from"])
+POOL_SEASONS = int(model_config()["goals_model"]["pool_seasons"])
 pytestmark = pytest.mark.skipif(
     not (upstream_data_dir(CFG) / "2026-2027" / "By Gameweek" / "GW10").exists(),
     reason="no upstream checkout",
@@ -86,3 +95,66 @@ def test_2627_blank_shots_count_on_the_pitch(real: dict) -> None:
     open_play = shots[~shots.is_penalty & ~shots.is_own_goal]
     by_match = hist.drop_duplicates(["match_id", "team_id"]).team_npxg_match.sum()
     assert by_match == pytest.approx(open_play.xg.sum())
+
+
+# --- the hand-off (task 7b) ---------------------------------------------------------------
+
+HANDOFF_READS = [("2025-2026", 20, "backtest"), ("2026-2027", 10, "live")]
+
+
+@pytest.fixture(scope="module")
+def handoff() -> Iterator[dict]:
+    """(player_minutes, team_goals, rates, attack) for each of `HANDOFF_READS`."""
+    cache: dict[tuple[str, int, str], dict] = {}
+
+    def load(season: str, as_of: int, mode: str) -> dict:
+        if (season, as_of, mode) not in cache:
+            cache[(season, as_of, mode)] = load_as_of(season, as_of, mode)
+        return cache[(season, as_of, mode)]
+
+    with pytest.MonkeyPatch.context() as mp:
+        for module in (elo, minutes, attack):
+            mp.setattr(module, "load_as_of", load)
+        out = {}
+        for r in HANDOFF_READS:
+            history = elo.load_history(*r)
+            rates = league_rates(history, POOL_SEASONS, RULES_FROM, CFG["premier_league_tag"])
+            out[r] = (minutes.player_minutes(*r), team_goals(*r), rates, attack.attack(*r))
+        yield out
+
+
+@pytest.mark.parametrize("read", HANDOFF_READS)
+def test_handoff_has_the_player_minutes_rows_and_no_gaps(handoff: dict, read: tuple) -> None:
+    mins, _, _, out = handoff[read]
+    keys = ["player_id", "team_id", "match_id", "gw"]
+    assert list(out.columns) == FIXTURE_COLUMNS
+    pd.testing.assert_frame_equal(out[keys], mins[keys])
+    assert not out.isna().any().any()
+    assert (out[["xg", "xa", "xp_goals", "xp_assists"]] >= 0).all().all()
+
+
+@pytest.mark.parametrize("read", HANDOFF_READS)
+def test_handoff_club_fixtures_add_up_to_the_team_goals(handoff: dict, read: tuple) -> None:
+    _, tg, rates, out = handoff[read]
+    sums = out.groupby(["team_id", "match_id"])[["xg", "xa"]].sum()
+    tg = tg.set_index(["team_id", "match_id"]).loc[sums.index]
+    lam_np = (tg.lambda_for - tg.lambda_pen) * (1 - rates.own_goal_rate)
+    pens = sums.xg - lam_np
+    assert (pens > -1e-9).all() and (pens <= tg.lambda_pen + 1e-9).all()
+    assert sums.xa.to_numpy() == pytest.approx(
+        (lam_np * rates.xa_per_npxg * rates.assists_ratio).to_numpy())
+
+
+def test_rates_at_the_end_of_2526() -> None:
+    history = elo.load_history("2025-2026", 38, "backtest")
+    rates = league_rates(history, POOL_SEASONS, RULES_FROM, CFG["premier_league_tag"])
+    # 40 own goals in 1,045 goals; 942 FPL assists on 680.05 xA; npxG 986.44 (2026-12-05).
+    assert rates.own_goal_rate == pytest.approx(40 / 1045)
+    assert rates.assists_ratio == pytest.approx(942 / 680.05, rel=1e-4)
+    assert rates.xa_per_npxg == pytest.approx(680.05 / 986.44, rel=1e-4)
+
+
+def test_2627_ratio_pools_both_seasons_under_the_current_rules() -> None:
+    history = elo.load_history("2026-2027", 10, "live")
+    rates = league_rates(history, POOL_SEASONS, RULES_FROM, CFG["premier_league_tag"])
+    assert rates.assists_ratio == pytest.approx((942 + 243) / (680.05 + 176.97), rel=1e-4)

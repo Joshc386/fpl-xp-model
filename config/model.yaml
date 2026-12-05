@@ -111,3 +111,7 @@ attack:
   # 2026/27, the holdout. One k for both: the npxG optimum is 900-1350 and xA's 720-900, and the
   # curve is flat there (within 0.3%). The run was a one-off script; figures in the task 7a report.
   prior_minutes: 900
+  # The first season of the current FPL assist rules (brief 6.3, task 7b). The assists ratio
+  # (Σ fact_player_gw.fpl_assists / Σ fact_player_match.xa) pools only this season and later:
+  # 2025/26 changed the rules and 2026/27 did not (docs/decisions.md, 2026-12-05).
+  assist_rules_from: "2025-2026"

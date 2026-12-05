@@ -1,5 +1,7 @@
-"""The attack component, part 1 (brief 6.3, task 7a): each player's shrunk share of his team's
-non-penalty xG and xA while he is on the pitch.
+"""The attack component (brief 6.3): expected goals and expected FPL assists per player-fixture.
+
+Part 1 (task 7a), `attack_shares`: each player's shrunk share of his team's non-penalty xG and
+xA while he is on the pitch.
 
 Per Premier League complete match up to `as_of_gw` that a player played in (minutes > 0):
   - own npxG: `fact_player_match.xg` - (pens_scored + pens_missed) * `attack.penalty_xg`;
@@ -15,18 +17,43 @@ Summed over his season to date, share = (own + k * prior) / (team on the pitch +
 season-to-date rate per minute. The prior is position-and-team: the pooled share of his
 `dim_player` club's players at his position, itself shrunk the same way toward the league's
 pooled share for the position, so a thin club-position group can't be its own prior.
+
+Part 2 (task 7b), `attack`: the hand-off. For each `player_minutes` row (m = `exp_minutes`):
+  - λ^np = (`lambda_for` - `lambda_pen`) x (1 - own-goal rate). The shares are rescaled per
+    club-fixture so Σ share x m / 90 = 1 (npxG and xA separately); a club-fixture whose Σ is
+    0 (no expected minutes) gets nothing.
+  - xg = λ^np x share x m / 90 (rescaled) + `lambda_pen` x P(on pens). P follows
+    `dim_player.pen_order` through the club's takers in order: with p = min(m / 90, 1), a
+    taker's P is his p x Π (1 - p) over the takers ahead of him, so the first takes p and the
+    second p x (1 - p_first). A taker absent from the squad is out (p = 0), so with no
+    first-choice taker the next one up takes his own p; with no taker at all the penalties go
+    to no one.
+  - xa (expected FPL assists) = xA share x m / 90 (rescaled) x λ^np x (league xA / league
+    npxG) x assists ratio.
+  - xp_goals = xg x the position's goal points, xp_assists = xa x its assist points.
+League rates (`league_rates`), point in time: the own-goal rate (FPL own goals / goals) and
+xA / npxG over the team goals pool's seasons; the assists ratio (Σ `fpl_assists` / Σ xA) over
+every season of the run from `attack.assist_rules_from`. Each counts the Premier League
+gameweeks up to the read's `as_of_gw` whose fixtures are all finished (own-goal rate) or all
+complete (the xA rates), so FPL's gameweek counts and the matches cover the same games.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
 
 from fpl.features import load_as_of
-from fpl.models.elo import model_config, pipeline_config
+from fpl.ingest import load_config
+from fpl.models.elo import EloSettings, SeasonRead, load_history, model_config, pipeline_config
+from fpl.models.minutes import SCORING_CONFIG, MinutesSettings, minutes_from_tables
+from fpl.models.team_goals import GoalsSettings, team_goals_from_history
+from fpl.models.team_penalties import penalty_prior
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +62,20 @@ OUT_COLUMNS = ["player_id", "team_id", "position", "minutes", "npxg", "team_npxg
 # metric -> (own column, team-on-the-pitch column, club match total column)
 METRICS = {"npxg": ("npxg", "team_npxg_on", "team_npxg_match"),
            "xa": ("xa", "team_xa_on", "team_xa_match")}
+FIXTURE_COLUMNS = ["player_id", "team_id", "match_id", "gw", "xg", "xa", "xp_goals",
+                   "xp_assists"]
+
+
+class AttackError(ValueError):
+    """The attack hand-off cannot be built from its inputs."""
+
+
+class LeagueRates(NamedTuple):
+    """The league-wide, point-in-time rates the fixture expectations use (module docstring)."""
+
+    own_goal_rate: float
+    xa_per_npxg: float
+    assists_ratio: float
 
 
 @dataclass(frozen=True)
@@ -158,4 +199,141 @@ def attack_shares(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
     out = shares_from_tables(load_as_of(season, as_of_gw, mode), as_of_gw, settings,
                              pipeline_config()["premier_league_tag"])
     log.info("attack shares %s as-of %d (%s): %d players", season, as_of_gw, mode, len(out))
+    return out
+
+
+def _complete_gameweeks(read: SeasonRead, prem_tag: str, flag: str) -> pd.DataFrame:
+    """The read's Premier League fixtures in gameweeks up to `as_of_gw` whose fixtures all
+    have `flag` (`finished` or `stats_complete`) set."""
+    fx = read.tables["fact_fixture"]
+    fx = fx[(fx.tournament == prem_tag) & (fx.gw <= read.as_of_gw)]
+    done = fx.groupby("gw")[flag].all()
+    return fx[fx.gw.isin(done.index[done])]
+
+
+def league_rates(history: Sequence[SeasonRead], pool_seasons: int, rules_from: str,
+                 prem_tag: str) -> LeagueRates:
+    """The own-goal rate and xA / npxG over the last `pool_seasons` reads (the team goals
+    pool's seasons), and the assists ratio over the reads of season `rules_from` onwards.
+    A rate with nothing to count is NaN."""
+    goals = own_goals = xa = npxg = 0.0
+    for read in history[-pool_seasons:]:
+        finished = _complete_gameweeks(read, prem_tag, "finished")
+        complete = _complete_gameweeks(read, prem_tag, "stats_complete")
+        pg, pm = read.tables["fact_player_gw"], read.tables["fact_player_match"]
+        goals += float((finished.home_goals + finished.away_goals).sum())
+        own_goals += float(pg.own_goals[pg.gw.isin(finished.gw)].sum())
+        npxg += float((complete.home_npxg + complete.away_npxg).sum())
+        xa += float(pm.xa[pm.match_id.isin(complete.match_id)].sum())
+    fpl_assists = rules_xa = 0.0
+    for read in (r for r in history if r.season >= rules_from):
+        complete = _complete_gameweeks(read, prem_tag, "stats_complete")
+        pg, pm = read.tables["fact_player_gw"], read.tables["fact_player_match"]
+        fpl_assists += float(pg.fpl_assists[pg.gw.isin(complete.gw)].sum())
+        rules_xa += float(pm.xa[pm.match_id.isin(complete.match_id)].sum())
+    return LeagueRates(*(float(_ratio(n, d, np.nan))
+                         for n, d in [(own_goals, goals), (xa, npxg), (fpl_assists, rules_xa)]))
+
+
+def penalty_probability(rows: pd.DataFrame) -> np.ndarray:
+    """Each row's chance of being his club's penalty taker in the fixture (module docstring).
+
+    `rows` holds `team_id`, `match_id`, `exp_minutes` and `pen_order` (null: not a taker).
+    """
+    on = np.clip(rows.exp_minutes.to_numpy(dtype="float64") / 90.0, 0.0, 1.0)
+    out = np.zeros(len(rows))
+    takers = pd.DataFrame({"team_id": rows.team_id.to_numpy(),
+                           "match_id": rows.match_id.to_numpy(),
+                           "order": rows.pen_order.to_numpy(dtype="float64", na_value=np.nan),
+                           "on": on, "pos": np.arange(len(rows))}).dropna(subset=["order"])
+    takers = takers.sort_values(["team_id", "match_id", "order", "pos"], kind="stable")
+    ahead = (1.0 - takers.on).groupby([takers.team_id, takers.match_id]).transform(
+        lambda off: off.cumprod().shift(fill_value=1.0))
+    out[takers.pos.to_numpy()] = (takers.on * ahead).to_numpy()
+    return out
+
+
+def fixture_returns(minutes: pd.DataFrame, team_goals: pd.DataFrame, players: pd.DataFrame,
+                    rates: LeagueRates, scoring: dict) -> pd.DataFrame:
+    """The attack hand-off for each `minutes` row, in its order (module docstring).
+
+    `minutes`: `player_id`, `team_id`, `match_id`, `gw`, `exp_minutes`. `team_goals`:
+    `team_id`, `match_id`, `lambda_for`, `lambda_pen`. `players`: one row per player with
+    `position`, `npxg_share`, `xa_share` and `pen_order`. `scoring`: config/scoring.yaml.
+    Raises `AttackError` if a row has no team goals row, player or position points, or a
+    rate is undefined.
+    """
+    keys = ["player_id", "team_id", "match_id", "gw"]
+    if minutes.empty:
+        return pd.DataFrame({c: pd.Series(dtype="float64") for c in FIXTURE_COLUMNS}).astype(
+            minutes[keys].dtypes.to_dict())
+    for name, value in rates._asdict().items():
+        if not np.isfinite(value):
+            raise AttackError(f"league rate {name} is undefined (nothing to count in the read)")
+    df = minutes[keys + ["exp_minutes"]].reset_index(drop=True).merge(
+        players[["player_id", "position", "npxg_share", "xa_share", "pen_order"]],
+        on="player_id", how="left", validate="many_to_one").merge(
+        team_goals[["team_id", "match_id", "lambda_for", "lambda_pen"]],
+        on=["team_id", "match_id"], how="left", validate="many_to_one")
+    if df.lambda_for.isna().any():
+        raise AttackError(f"{int(df.lambda_for.isna().sum())} minutes rows have no team goals row")
+    goal_pts, assist_pts = (df.position.map(scoring[event]) for event in ("goal", "assist"))
+    if goal_pts.isna().any() or assist_pts.isna().any():
+        raise AttackError("a minutes row's player is missing or has no position points")
+    if df[["npxg_share", "xa_share"]].isna().any(axis=None):
+        raise AttackError("a minutes row's player has no shares")
+
+    lam_np = (df.lambda_for - df.lambda_pen) * (1.0 - rates.own_goal_rate)
+    played = df.exp_minutes / 90.0
+    club = [df.team_id, df.match_id]
+
+    def rescaled(share: pd.Series) -> np.ndarray:
+        part = share * played
+        return _ratio(part, part.groupby(club).transform("sum"), 0.0)
+
+    xg = lam_np * rescaled(df.npxg_share) + df.lambda_pen * penalty_probability(df)
+    xa = lam_np * rates.xa_per_npxg * rates.assists_ratio * rescaled(df.xa_share)
+    return df[keys].assign(xg=xg, xa=xa, xp_goals=xg * goal_pts,
+                           xp_assists=xa * assist_pts)[FIXTURE_COLUMNS]
+
+
+def attack_from_history(history: Sequence[SeasonRead], minutes: pd.DataFrame,
+                        team_goals: pd.DataFrame, settings: AttackSettings, rules_from: str,
+                        pool_seasons: int, scoring: dict, prem_tag: str) -> pd.DataFrame:
+    """The pure core of `attack`: the shares from the last read, the league rates from all
+    of `history`, and the fixture returns for the `minutes` rows."""
+    current = history[-1]
+    shares = shares_from_tables(current.tables, current.as_of_gw, settings, prem_tag)
+    players = shares.merge(current.tables["dim_player"][["player_id", "pen_order"]],
+                           on="player_id", how="left")
+    rates = league_rates(history, pool_seasons, rules_from, prem_tag)
+    log.info("attack rates as-of %d: own-goal rate %.4f, xA/npxG %.4f, assists ratio %.4f",
+             current.as_of_gw, *rates)
+    return fixture_returns(minutes, team_goals, players, rates, scoring)
+
+
+def attack(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
+    """The attack hand-off for `season`'s next `max_horizon` gameweeks after `as_of_gw`
+    (brief 6.3; docs/data_contract.md, "Component hand-offs").
+
+    `mode` goes to `load_as_of`. The `player_minutes` rows (same players, fixtures and order):
+    `player_id`, `team_id`, `match_id`, `gw`, `xg` (expected goals, open play plus
+    penalties), `xa` (expected FPL assists), `xp_goals`, `xp_assists`. Raises where
+    `team_goals` does, and `AttackError` (module docstring).
+    """
+    cfg, pipe = model_config(), pipeline_config()
+    prem, scoring = pipe["premier_league_tag"], load_config(SCORING_CONFIG)
+    rules_from = str(cfg["attack"]["assist_rules_from"])
+    if rules_from not in [s["id"] for s in pipe["seasons"]]:
+        raise AttackError(f"attack.assist_rules_from {rules_from!r} is not a pipeline season")
+    goals_s = GoalsSettings.from_config(cfg)
+    history = load_history(season, as_of_gw, mode)
+    team_goals = team_goals_from_history(history, EloSettings.from_config(cfg), goals_s,
+                                         penalty_prior(cfg), prem)
+    minutes = minutes_from_tables(history[-1].tables, as_of_gw,
+                                  MinutesSettings.from_config(cfg, scoring), prem)
+    out = attack_from_history(history, minutes, team_goals, AttackSettings.from_config(cfg),
+                              rules_from, goals_s.pool_seasons, scoring, prem)
+    log.info("attack %s as-of %d (%s): %d rows, xg %.2f, xa %.2f", season, as_of_gw, mode,
+             len(out), out.xg.sum(), out.xa.sum())
     return out
