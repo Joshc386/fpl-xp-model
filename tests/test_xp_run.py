@@ -1,10 +1,11 @@
 """The xP backtest end to end on the synthetic season, with stub models built against the
-hand-off interfaces: the holdout switch, an honest stub, the planted leak as the model, a
-component stub, a hand-off violation, determinism and the report's headings."""
+hand-off interfaces: the holdout switch, an honest stub, the planted leak as the model,
+component stubs (one raising by design), a hand-off violation, determinism and the headings."""
 
 from __future__ import annotations
 
 import copy
+import functools
 import subprocess
 import sys
 from pathlib import Path
@@ -13,16 +14,18 @@ from unittest import mock
 import pandas as pd
 import pytest
 from backtest.elo_check import load_settings
-from backtest.elo_data import HarnessError
-from backtest.run_backtest import run
-from backtest.xp_inputs import last5_per_fixture, read
+from backtest.elo_data import HarnessError, Skip
+from backtest.run_backtest import main, run
+from backtest.xp_inputs import VIEW_COLUMNS, last5_per_fixture, read
 from backtest.xp_leakage import peeking_baselines
 from backtest.xp_report import render
+from backtest.xp_report_parts import skips_table
 from backtest.xp_settings import HoldoutError, Predictors
 
 import synth
 from elo_check_runs import INFO
 from elo_check_synth import BASE_CFG
+from fpl.models.team_goals import InsufficientSampleError
 from xp_synth import synth_reads
 
 SEASON = synth.SEASON
@@ -41,6 +44,9 @@ def settings(**over: object) -> dict:
     s["gate"]["calibration_min_count"] = 5
     s["weakest"]["min_rows"] = 3
     s["metrics"]["top_n"] = 3
+    # The stub team goals raise by design at as-of 3, the first read.
+    s["expected_skips"] = {"team_goals": {
+        SEASON: {3: "fpl.models.team_goals:InsufficientSampleError"}}}
     return s | over
 
 
@@ -77,6 +83,18 @@ def stub_minutes(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def stub_team_goals(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
+    """An honest stub of team goals (`lambda_for` per team per fixture of the next 3
+    gameweeks), raising by design at as-of 3 as the real one does before enough matches."""
+    if as_of_gw == 3:
+        raise InsufficientSampleError("too few finished matches")
+    fx = read(season, as_of_gw, mode)["fact_fixture"]
+    fx = fx[(fx.tournament == "prem") & fx.gw.between(as_of_gw + 1, as_of_gw + 3)]
+    return pd.DataFrame([{"team_id": int(t), "match_id": m.match_id, "gw": m.gw,
+                          "lambda_for": 1.0 + 0.1 * int(t)}
+                         for m in fx.itertuples() for t in (m.home_team_id, m.away_team_id)])
+
+
 def peeking_xp(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
     """The planted leak dressed as a model: next gameweek's actual points."""
     s = settings()
@@ -85,17 +103,24 @@ def peeking_xp(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
         match_id="any", xp_appear=0.0, xp_cards=0.0, xp_total=out.last5)
 
 
-def timing(s: dict, finals: dict) -> pd.DataFrame:
-    """A stand-in for the git-history check: GW5's snapshot (predicting GW6) is late."""
-    return pd.DataFrame({"season": SEASON, "snapshot": [4, 5, 6], "target": [5, 6, 7],
-                         "late": [False, True, False], "refers_to": [5, 7, 7],
-                         "refers_share": [1.0, 0.9, 1.0], "note": ""})
+def timing(s: dict, finals: dict, views: dict, late: tuple[int, ...] = ()) -> pd.DataFrame:
+    """A stand-in for the git-history check of each read's player fields: the reads for the
+    `late` target gameweeks are late. Checks it is given every scored read's player fields."""
+    reads = views[SEASON]
+    assert all(list(v.columns) == VIEW_COLUMNS and len(v) for v in reads.values())
+    return pd.DataFrame([{"season": SEASON, "target": g, "deadline": "", "version": "",
+                          "commit": "abc1234", "players": len(v), "not_upstream": 0,
+                          "changed_status": 0.5 if g in late else 0.0, "late": g in late,
+                          "note": ""} for g, v in sorted(reads.items())])
+
+
+late_timing = functools.partial(timing, late=(6,))
 
 
 def do_run(src: Path, preds: Predictors, s: dict | None = None, **kw: object) -> dict:
     with synth_reads(src) as reads:
-        out = run(s or settings(), preds, BASE_CFG, src, point=reads.point, timing=timing,
-                  **kw)
+        out = run(s or settings(), preds, synth.synth_cfg(BASE_CFG, src.parent), src,
+                  point=reads.point, timing=kw.pop("timing", timing), **kw)
     out["_calls"] = reads.calls
     return out
 
@@ -107,7 +132,8 @@ def src(synth_upstream: tuple[Path, dict]) -> Path:
 
 @pytest.fixture(scope="module")
 def honest(src: Path) -> dict:
-    return do_run(src, Predictors(model=stub_xp, components={"minutes": stub_minutes}))
+    return do_run(src, Predictors(model=stub_xp, components={
+        "minutes": stub_minutes, "team_goals": stub_team_goals}))
 
 
 def test_a_holdout_season_is_refused_without_the_switch_before_any_read(src: Path) -> None:
@@ -122,17 +148,31 @@ def test_a_holdout_perturbation_case_is_refused_before_any_read(src: Path) -> No
     s["perturbation"]["cases"] = [{"season": "2026-2027", "as_of": 3}]
     refused = pytest.raises(HoldoutError, match="2026-2027")
     with synth_reads(src) as reads, refused, \
-            mock.patch("backtest.run_backtest.copy_upstream") as copied:
+            mock.patch("backtest.run_backtest.copy_data") as copied:
         run(s, Predictors(), BASE_CFG, src, point=reads.point, timing=timing)
     assert reads.calls == [] and not copied.called
 
 
-def test_with_the_switch_a_holdout_season_needs_the_pre_deadline_view(src: Path) -> None:
-    s = settings(holdout_seasons=[SEASON])
-    with synth_reads(src) as reads, pytest.raises(RuntimeError, match="pre-deadline view"):
-        run(s, Predictors(), BASE_CFG, src, point=reads.point, timing=timing,
-            allow_holdout=True)
-    assert reads.calls, "the switch lets the run read"
+@pytest.mark.parametrize("held", [[SEASON], []], ids=["holdout-touched", "none-touched"])
+def test_the_holdout_switch_is_refused_before_any_read(src: Path, held: list[str]) -> None:
+    """Until the loader has an accessor for the view's `checkout_ends_early` flags, a holdout
+    look can't leave the flagged target gameweeks out, so the switch itself is refused."""
+    refused = pytest.raises(HoldoutError, match="accessor for .*checkout_ends_early")
+    with synth_reads(src) as reads, refused, \
+            mock.patch("backtest.run_backtest.copy_data") as copied:
+        run(settings(holdout_seasons=held), Predictors(), BASE_CFG, src, point=reads.point,
+            timing=timing, allow_holdout=True)
+    assert reads.calls == [] and not copied.called
+
+
+def test_the_holdout_flag_on_the_command_line_is_refused_before_any_read(src: Path) -> None:
+    refused = pytest.raises(HoldoutError, match="checkout_ends_early")
+    with synth_reads(src) as reads, refused, \
+            mock.patch("backtest.run_backtest.run_info") as info, \
+            mock.patch("backtest.run_backtest.collect") as walked, \
+            mock.patch("backtest.run_backtest.copy_data") as copied:
+        main(["--holdout", "--baselines-only"])
+    assert reads.calls == [] and not (info.called or walked.called or copied.called)
 
 
 def test_every_predictor_is_scored_on_identical_rows_in_backtest_mode(honest: dict) -> None:
@@ -148,9 +188,74 @@ def test_every_predictor_is_scored_on_identical_rows_in_backtest_mode(honest: di
 def test_the_honest_run_passes_leakage_and_catches_the_planted_leak(honest: dict) -> None:
     met = honest["leakage_met"]
     assert met == {"perturbation": True, "planted_leak_caught": True, "copy_reached": True,
-                   "static": True, "refit": True}
+                   "static": True, "refit": True, "pre_deadline_view": True}
     case = honest["leakage"]["cases"][0]
-    assert set(case["functions"]) == {"baselines", "model", "minutes", "planted_leak"}
+    assert set(case["functions"]) == {"baselines", "model", "minutes", "team_goals",
+                                      "planted_leak"}
+    assert case["functions"]["team_goals"]["changed"] == 0
+    assert case["corrupted_cells"]["pre_deadline_view"] > 0
+
+
+def full(src: Path, s: dict) -> dict:
+    return do_run(src, Predictors(model=stub_xp, components={
+        "minutes": stub_minutes, "team_goals": stub_team_goals}), s)
+
+
+def test_a_perturbation_case_at_an_expected_skip_is_skipped_end_to_end(src: Path) -> None:
+    """Team goals raise by design at as-of 3 (listed): that case skips them on every run and
+    scores the rest, and the as-of 6 case shows they read the copy."""
+    s = settings()
+    s["perturbation"]["cases"] = [{"season": SEASON, "as_of": 3}, {"season": SEASON, "as_of": 6}]
+    out = full(src, s)
+    early, later = out["leakage"]["cases"]
+    for side in ("functions", "control"):
+        got = early[side]["team_goals"]
+        assert got["skipped"].startswith("InsufficientSampleError") and got["changed"] == 0
+        assert got["error"] is None and "skipped" not in later[side]["team_goals"]
+        assert not any("skipped" in early[side][f] for f in ("baselines", "model", "minutes"))
+    assert early["functions"]["minutes"]["changed"] == 0
+    assert early["control"]["minutes"]["changed"] > 0
+    assert later["control"]["team_goals"]["changed"] > 0
+    assert all(out["leakage_met"].values())
+    # The cases' skips are their own: the walk-forward's skip log is unchanged.
+    assert [(x.function, x.as_of) for x in out["skips"].skips] == [("team_goals", 3)]
+    assert out["skips"].unraised == []
+    leak = render(out, INFO).split("**Leakage:**")[1]
+    assert "skipped by design: InsufficientSampleError" in leak
+    assert "1 skipped by design." in leak
+
+
+def test_a_function_skipped_in_every_case_has_not_shown_it_reads_the_copy(src: Path) -> None:
+    s = settings()
+    s["perturbation"]["cases"] = [{"season": SEASON, "as_of": 3}]
+    met = full(src, s)["leakage_met"]
+    assert met["perturbation"] and met["planted_leak_caught"]
+    assert met["copy_reached"] is False
+
+
+def test_the_report_lists_the_walk_forwards_skips_by_design(honest: dict) -> None:
+    head = render(honest, INFO).split("**Headline results:**")[1].split("**Calibration:**")[0]
+    assert "Reads skipped by design" in head
+    row = next(ln for ln in head.splitlines() if ln.startswith("| team_goals |"))
+    assert [x.strip() for x in row.strip("|").split("|")] == [
+        "team_goals", SEASON, "GW4", "3", "InsufficientSampleError",
+        "too few finished matches", "its own diagnostics"]
+
+
+def test_the_skips_table_groups_consecutive_gameweeks_and_says_what_is_left_out() -> None:
+    skips = [Skip("team_goals", "2025-2026", g, "InsufficientSampleError", "few") for g in (1, 2)]
+    skips += [Skip("team_goals", "2026-2027", 1, "MissingSeedError", "no seed"),
+              Skip("model", "2025-2026", 5, "ValueError", "x"),
+              Skip("model", "2025-2026", 7, "ValueError", "x")]
+    rows = [[x.strip() for x in ln.strip("|").split("|")]
+            for ln in skips_table(skips).splitlines()[2:]]
+    assert rows == [
+        ["model", "2025-2026", "GW6, GW8", "5, 7", "ValueError", "x", "every predictor"],
+        ["team_goals", "2025-2026", "GW2-3", "1-2", "InsufficientSampleError", "few",
+         "its own diagnostics"],
+        ["team_goals", "2026-2027", "GW2", "1", "MissingSeedError", "no seed",
+         "its own diagnostics"]]
+    assert skips_table([]) == "None."
 
 
 def test_the_planted_leak_as_the_model_fails_the_leakage_criteria(src: Path) -> None:
@@ -165,7 +270,16 @@ def test_components_are_diagnosed_when_built_and_reported_missing_otherwise(hone
     summary = comp["minutes"]["summary"].set_index("group")
     assert summary.loc["all", "n"] == summary.loc["Europe", "n"] + summary.loc["rest", "n"]
     assert summary.loc["all", "n"] > 0
-    assert set(comp) == {"minutes"}
+    assert set(comp) == {"minutes", "team_goals"}
+    # The outcome-free minutes rows: those that entered the set by a recent start (every
+    # synthetic row does; the subset is checked in test_xp_components).
+    rows = comp["minutes"]["rows"]
+    free = comp["minutes"]["summary_started"].set_index("group")
+    assert 0 < free.loc["all", "n"] == int(rows.started.sum())
+    assert comp["minutes"]["bins_started"]["count"].sum() == free.loc["all", "n"]
+    # Team goals skipped GW4 (as-of 3, by design) and scored the rest.
+    assert sorted(set(comp["team_goals"]["rows"].gw)) == list(range(5, 10))
+    assert [(x.function, x.as_of) for x in honest["skips"].skips] == [("team_goals", 3)]
 
 
 def test_a_model_missing_a_player_stops_the_run(src: Path) -> None:
@@ -192,11 +306,17 @@ def test_the_report_has_every_heading_and_is_deterministic(honest: dict, src: Pa
     text = render(honest, INFO)
     positions = [text.index(h) for h in HEADINGS]
     assert positions == sorted(positions)
-    assert "dry run" in text and "late snapshots" in text
-    assert "late snapshot" in checklist_line(text, "Features for gameweek g")
+    assert "dry run" in text and "| pre_deadline_view | pass |" in text
+    assert "pre-deadline view" in checklist_line(text, "Price, status and ownership")
     assert "minus 90 minutes" in text and "Controls:" in text
-    assert "2025/26 and 2026/27" in text.split("**Open questions and blockers:**")[1]
-    again = do_run(src, Predictors(model=stub_xp, components={"minutes": stub_minutes}))
+    assert "started one of" in text.split("**Component checks:**")[1]
+    assert "checkout_ends_early" in text.split("**Open questions and blockers:**")[1]
+    para = next(ln for ln in text.split("\n\n") if ln.startswith("**Perturbation test.**"))
+    para = " ".join(para.split())
+    assert "pre-deadline view's rows for the deadlines after GW a+1" in para
+    assert "the view's rows up to GW a+1" in para
+    again = do_run(src, Predictors(model=stub_xp, components={
+        "minutes": stub_minutes, "team_goals": stub_team_goals}))
     assert render(again, INFO) == text
 
 
@@ -207,6 +327,37 @@ def test_baselines_only_scores_the_three_baselines_and_dry_runs_the_gate(src: Pa
     assert out["components"] == {}
     text = render(out, INFO)
     assert "**Verdict:** none, harness build" in text
+
+
+def test_a_run_scoring_only_components_says_so_in_its_verdict(src: Path) -> None:
+    out = do_run(src, Predictors(components={"minutes": stub_minutes}))
+    text = render(out, INFO)
+    assert "**Verdict:** none: component diagnostics" in text
+    assert "baselines only" not in text
+
+
+def test_a_late_read_fails_the_pre_deadline_view_criterion(src: Path) -> None:
+    """A read holding player fields from after the deadline (the audit's GW6) fails the
+    leakage criteria, and the report lists the criterion with the others."""
+    out = do_run(src, Predictors(), timing=late_timing)
+    met = dict(out["leakage_met"])
+    assert met.pop("pre_deadline_view") is False and all(met.values())
+    text = render(out, INFO)
+    assert "| pre_deadline_view | FAIL |" in text and "late reads" in text
+    assert "pre_deadline_view" not in checklist_line(text, "Features for gameweek g")
+    price = checklist_line(text, "Price, status and ownership")
+    assert "| FAIL |" in price and "late reads" in price and "pre_deadline_view" in price
+
+
+def test_only_the_price_row_carries_the_late_read_note() -> None:
+    """Late reads fail `pre_deadline_view`, which only the "Price, status" row's result
+    follows, so only that row says so."""
+    from backtest.xp_report_parts import CHECKLIST, checklist
+    met = {k: True for _, k in CHECKLIST} | {"planted_leak_caught": True,
+                                            "copy_reached": True, "pre_deadline_view": False}
+    text = checklist(met, True, ["GW6"])
+    assert "pre_deadline_view" not in checklist_line(text, "Features for gameweek g")
+    assert "pre_deadline_view" in checklist_line(text, "Price, status and ownership")
 
 
 def checklist_line(text: str, item: str) -> str:

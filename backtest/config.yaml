@@ -153,14 +153,12 @@ xp_backtest:
     - id: "2025-2026"                 # the development window
       target_gameweeks: [2, 38]
   # Seasons scored only with the explicit holdout switch (--holdout), after Josh has approved
-  # and logged the look in docs/decisions.md. Their player fields must come from the
-  # pre-deadline view (phase 2 task 3).
+  # and logged the look in docs/decisions.md. Player fields (status, chance of playing, price,
+  # ep_next) come from the backtest read's dim_player, which is the pre-deadline view at as-of
+  # 1-37 (phase 2 task 3; docs/data_contract.md, "Point-in-time loader"). --holdout is
+  # refused for now: it waits for a loader accessor for the view's checkout_ends_early flags.
   holdout_seasons: ["2026-2027"]
   early_season_gws: [1, 5]            # reported separately (brief section 7)
-  # Where status, chance of playing, price and ep_next come from (xp_inputs.pre_deadline_view).
-  # Task 3's pre-deadline view covers 2025/26 and 2026/27 (decided 2026-11-24). Until it is
-  # wired in: snapshot = the GW g-1 snapshot, holdout seasons refused; task3 refuses all.
-  player_fields: snapshot
 
   # The model under test and the component diagnostics, by import path "module:function", each
   # taking (season, as_of_gw, mode), as named in docs/data_contract.md ("Component hand-offs").
@@ -172,16 +170,23 @@ xp_backtest:
   components:
     minutes: {callable: "fpl.models.minutes:player_minutes", column: p_60, kind: player,
               outcome: p60, edges: p60_edges}
-    team_goals: {callable: null, column: lambda_for, kind: team, outcome: goals_for,
+    team_goals: {callable: "fpl.models.team_goals:team_goals", column: lambda_for, kind: team,
+                 outcome: goals_for,
                  edges: team_goals_edges}
     defence: {callable: "fpl.models.defence:defence", column: p_cs, kind: player, outcome: cs,
               edges: cs_edges}
     attack: {callable: "fpl.models.attack:attack", column: xg, kind: player, outcome: goals,
              edges: xg_edges}
   # Reads that raise by design, per name (baselines, model or a component): season -> as-of ->
-  # "module:ExceptionClass". None known yet: the modeller says which; any other exception
-  # stops the run, and a listed read that doesn't raise is reported.
-  expected_skips: {}
+  # "module:ExceptionClass". Any other exception stops the run, and a listed read that doesn't
+  # raise is reported. The perturbation cases skip them too. Team goals: no Elo seed at as-of 0
+  # (2026/27 0-1), too few finished matches at 2025/26 as-of 1-2 (decided 2026-11-25).
+  expected_skips:
+    team_goals:
+      "2025-2026": {0: "fpl.models.elo:MissingSeedError",
+                    1: "fpl.models.team_goals:InsufficientSampleError",
+                    2: "fpl.models.team_goals:InsufficientSampleError"}
+      "2026-2027": {0: "fpl.models.elo:MissingSeedError", 1: "fpl.models.elo:MissingSeedError"}
 
   baselines:
     last_n: 5                         # club-fixture gameweeks in the last-5 average
@@ -209,12 +214,17 @@ xp_backtest:
     xg_edges: [0, 0.05, 0.15, 0.3, 0.5]
     europe_tournaments: [champions-league, europa-league, conference-league]
 
-  # Snapshot timing (brief section 7, "Known limitation"): each GW g-1 playerstats.csv as the
-  # loader reads it, against its last version committed before the GW g deadline, in the
-  # upstream checkout's git history. A snapshot is late when more than late_share of the
-  # players in both versions differ in any of the fields.
+  # Read timing (brief section 7, "Known limitation (snapshot timing)"): each scored read's
+  # player fields (its dim_player, the pre-deadline view) against upstream's master files at
+  # the last first-parent commit before the GW g deadline (the earlier of the derived one and
+  # FPL's deadline_time in the checkout's gameweek_summaries.csv), from the upstream checkout's
+  # git history. playerstats.csv fields (each player's newest row): ep_next, now_cost, status,
+  # chance_of_playing_next_round, selected_by_percent. players.csv fields: team_code (as
+  # teams.csv's id at the same commit, against team_id) and position (Goalkeeper etc. as GKP
+  # etc.). A read is late when more than late_share of the players in both differ in any.
   snapshot_timing:
-    fields: [ep_next, now_cost, status, chance_of_playing_next_round]
+    fields: [ep_next, now_cost, status, chance_of_playing_next_round, selected_by_percent,
+             team_code, position]
     late_share: 0.01
 
   # The perturbation test (brief section 7): at each case, every row dated after the as-of
@@ -242,6 +252,11 @@ xp_backtest:
       playermatchstats: {keys: [player_id, match_id]}
       shots: {keys: [match_id, shot_index]}
       incidents: {keys: [match_id, incident_index]}
+    # The copy's pre-deadline view (perturb_view): rows of gameweeks after as-of + 1 are
+    # corrupted, the control those up to it. The keys, deadline and commit columns are kept, so
+    # the loader's checks of the rows it reads hold; the club only after the as-of.
+    view: {keys: [gw, player_id, player_code, deadline_utc, upstream_commit, commit_utc,
+                  checkout_ends_early], club: [team_id]}
   # The static check (backtest/xp_reads.py): model source files (globs from the repo root), and
   # the modules within `follow` they import except the trusted loader and config modules, must
   # not name these readers, give load_as_of its own cfg or root, import it under another name,
@@ -254,5 +269,7 @@ xp_backtest:
                 read_master_state, read_deadlines, upstream_data_dir, use_data_copy,
                 live_deadlines, live_gameweeks, fpl.master, open, read_text, read_bytes,
                 reader, DictReader, subprocess, Popen, system, loadtxt, genfromtxt,
-                fromfile, listdir, scandir, import_module, __import__]
+                fromfile, listdir, scandir, import_module, __import__, read_view,
+                head_commit, recorded_commit, memory_map, OSFile, ParquetFile,
+                ParquetDataset, read_feather, open_file, pyarrow.dataset]
   report_suffix: baselines            # a baselines-only run writes {date}-baselines.md

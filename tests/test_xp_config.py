@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from backtest.elo_check import load_settings
 from backtest.elo_data import HarnessError
+from backtest.run_backtest import _case_skips
 from backtest.xp_inputs import long_min_minutes
 from backtest.xp_metrics import brier
 from backtest.xp_settings import (
@@ -18,6 +19,7 @@ from backtest.xp_settings import (
     load_predictors,
 )
 
+from fpl.models.elo import MissingSeedError
 from fpl.models.team_goals import InsufficientSampleError
 
 S = load_settings()["xp_backtest"]
@@ -43,7 +45,7 @@ def test_only_built_components_are_loaded_and_a_wrong_name_stops_the_run() -> No
 def test_the_components_are_mapped_to_their_contract_names() -> None:
     comps = S["components"]
     assert comps["minutes"]["callable"] == "fpl.models.minutes:player_minutes"
-    assert comps["team_goals"]["callable"] is None  # phase 2's function isn't named yet
+    assert comps["team_goals"]["callable"] == "fpl.models.team_goals:team_goals"
     for name, c in comps.items():
         assert {"callable", "column", "kind", "outcome", "edges"} <= set(c), name
     assert S["model"]["callable"] == "fpl.xp:xp"
@@ -61,6 +63,21 @@ def test_expected_skips_resolve_to_exception_classes() -> None:
         1: "fpl.models.team_goals:InsufficientSampleError"}}}}
     assert expected_skips(s) == {"model": {"2025-2026": {1: InsufficientSampleError}}}
     assert expected_skips({"expected_skips": {}}) == {}
+
+
+def test_team_goals_early_reads_are_listed_as_raising_by_design() -> None:
+    """decided 2026-11-25: no Elo seed at as-of 0 (2026/27 0-1), too few matches at 1-2."""
+    got = expected_skips(S)["team_goals"]
+    assert got["2025-2026"] == {0: MissingSeedError, 1: InsufficientSampleError,
+                                2: InsufficientSampleError}
+    assert got["2026-2027"] == {0: MissingSeedError, 1: MissingSeedError}
+
+
+def test_each_perturbation_case_gets_the_skips_of_its_own_season_and_as_of() -> None:
+    exp = expected_skips(S)
+    assert _case_skips(exp, "2025-2026", 1) == {"team_goals": InsufficientSampleError}
+    assert _case_skips(exp, "2025-2026", 5) == {}
+    assert _case_skips(exp, "2026-2027", 1) == {"team_goals": MissingSeedError}
     with pytest.raises(HarnessError, match="not an exception class"):
         expected_skips({"expected_skips": {"model": {"2025-2026": {
             1: "backtest.xp_metrics:brier"}}}})

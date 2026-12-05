@@ -1,5 +1,6 @@
 """Component diagnostics against the hand-off interfaces, on hand-built frames: outcomes for
-p_60, clean sheets, player goals and team goals, the Europe split and "not built"."""
+p_60, clean sheets, player goals and team goals, the Europe split, the outcome-free minutes
+rows and "not built"."""
 
 from __future__ import annotations
 
@@ -7,7 +8,9 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from backtest.elo_check import load_settings
 from backtest.elo_data import HarnessError
+from backtest.run_backtest import _component_summaries
 from backtest.xp_components import (
     minutes_summary,
     player_rows,
@@ -28,7 +31,8 @@ FINAL = {
 }
 SCORED = pd.DataFrame({"player_id": [10, 11, 30, 31], "team_id": [1, 1, 3, 3],
                        "fixtures": [1, 1, 2, 2], "minutes": [90, 30, 150, 20],
-                       "goals_conceded": [0, 0, 0, 1], "p60_base": [1.0, 0.0, 0.5, 0.0]})
+                       "goals_conceded": [0, 0, 0, 1], "p60_base": [1.0, 0.0, 0.5, 0.0],
+                       "started": [True, False, True, False]})
 
 
 def out(rows: list[tuple[int, str, float]], col: str) -> pd.DataFrame:
@@ -46,6 +50,9 @@ def test_p60_outcomes_use_fpl_minutes_in_a_single_and_match_minutes_in_a_double(
                                      (30, "d2"): 0, (31, "d1"): 0}
     assert got.europe.to_dict()[(30, "d1")] and not got.europe.to_dict()[(10, "m5")]
     assert 99 not in rows.player_id.values  # not in the evaluation set: not scored
+    # Whether he entered the set by a recent start (no outcome information) is carried.
+    assert got.started.to_dict() == {(10, "m5"): True, (11, "m5"): False, (30, "d1"): True,
+                                     (30, "d2"): True, (31, "d1"): False}
 
 
 def test_clean_sheet_and_goal_outcomes() -> None:
@@ -64,6 +71,19 @@ def test_team_goal_outcomes_are_the_clubs_goals_in_the_fixture() -> None:
                       "lambda_for": [1.0, 1.5, 2.0, 0.5]})
     got = team_rows(o, 5, FINAL, "lambda_for", europe={3}).set_index(["team_id", "match_id"])
     assert got.outcome.to_dict() == {(1, "m5"): 0, (2, "m5"): 2, (3, "d1"): 1, (3, "d2"): 0}
+
+
+def test_the_outcome_free_minutes_rows_are_those_that_entered_by_a_recent_start() -> None:
+    rows = pd.DataFrame({"pred": [0.9, 0.05, 0.8, 0.1], "outcome": [1, 1, 0, 0],
+                         "p60_base": [1.0, 0.0, 0.5, 0.0], "europe": [False, True, True, False],
+                         "started": [True, False, True, True]})
+    s = load_settings()["xp_backtest"]
+    got = _component_summaries(s, {"minutes": rows})["minutes"]
+    assert got["summary"].set_index("group").loc["all", "n"] == 4
+    free = got["summary_started"].set_index("group")
+    assert free.loc["all", "n"] == 3 and free.loc["Europe", "n"] == 1
+    assert free.loc["all", "brier"] == pytest.approx((0.01 + 0.64 + 0.01) / 3)
+    assert got["bins_started"]["count"].sum() == 3 and got["bins"]["count"].sum() == 4
 
 
 def test_minutes_summary_gives_brier_for_the_model_and_baseline_split_by_europe() -> None:

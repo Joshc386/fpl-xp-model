@@ -12,6 +12,7 @@ from backtest.xp_report_parts import (
     corrupted_files,
     counts_table,
     perturbation_table,
+    skips_table,
     timing_method,
     timing_table,
 )
@@ -88,14 +89,22 @@ def _components(res: dict) -> str:
                        "nothing to score.")
             continue
         text = f"- **{name}:** {len(got['rows'])} rows.\n\n"
+        bins = ["Bin", "Count", "Mean predicted", "Mean actual", "Actual - predicted"]
         if "summary" in got:
+            head = ["Group", "Rows", "Brier", "Brier (baseline)", "Mean p_60",
+                    "Observed 60+ rate"]
             text += ("Brier score of p_60 against the simple baseline (share of the last 5 "
                      "club-fixture gameweeks with 60+ FPL minutes per fixture, 0 when injured, "
-                     "suspended, unavailable or not in the squad), no pass mark:\n\n"
-                     + table(["Group", "Rows", "Brier", "Brier (baseline)", "Mean p_60",
-                              "Observed 60+ rate"], got["summary"].values.tolist()) + "\n\n")
-        text += table(["Bin", "Count", "Mean predicted", "Mean actual", "Actual - predicted"],
-                      got["bins"].values.tolist())
+                     "suspended, unavailable or not in the squad), no pass mark. All rows:\n\n"
+                     + table(head, got["summary"].values.tolist()) + "\n\n")
+        text += table(bins, got["bins"].values.tolist())
+        if "summary_started" in got:
+            text += ("\n\nOutcome-free rows: those that entered the evaluation set by having "
+                     "started one of their club's previous 3 matches (an unresolved double "
+                     "included). A row that entered only by playing in g is selected on the "
+                     "outcome, which raises the actual rate in the low bins (decided "
+                     "2026-11-25).\n\n" + table(head, got["summary_started"].values.tolist())
+                     + "\n\n" + table(bins, got["bins_started"].values.tolist()))
         out.append(text)
     return "\n\n".join(out)
 
@@ -108,11 +117,16 @@ def _leakage(res: dict) -> str:
     return "\n\n".join([
         checklist(met, "model" in res["predictors"], _late(res["timing"])),
         table(["Criterion", "Result"], [[k, v] for k, v in met.items()]),
-        "**Perturbation test.** At each case, every row dated after the as-of snapshot is "
-        "corrupted in a scratch copy (results, and every non-key column of every file the "
-        "loader reads), and each function is re-run; any change is a leak. The control "
-        "corrupts everything up to the as-of instead (clubs kept): an honest function must "
-        "change. `planted_leak` peeks at the target gameweek's points and must be caught.",
+        "**Perturbation test.** At each case (as-of a), every row dated after the as-of "
+        "snapshot is corrupted in a scratch copy: the results, every non-key column of every "
+        "file the loader reads, and every non-key cell of the pre-deadline view's rows for the "
+        "deadlines after GW a+1 (the read at as-of a takes GW a+1's rows; keys, deadline and "
+        "commit columns kept). Each function is re-run; any change is a leak. The control "
+        "corrupts the files up to the as-of and the view's rows up to GW a+1 instead, clubs "
+        "kept: an honest function must change. A function whose read raises by design at a "
+        "case (`expected_skips`) is skipped there only if it raises that exception on both "
+        "copies; any other outcome on the corrupted copy is a leak. `planted_leak` peeks at the "
+        "target gameweek's points and must be caught.",
         perturbation_table(leak["cases"]) + "\n\n" + control_summary(leak["cases"]),
         "Cells corrupted per file (after the as-of):\n\n" + corrupted_files(leak["cases"]),
         f"**Static reads** ({len(leak['static_paths'])} model files scanned):\n{static}",
@@ -122,7 +136,7 @@ def _leakage(res: dict) -> str:
 
 
 def _late(tm: pd.DataFrame) -> list[str]:
-    return [f"{r.season} GW{r.snapshot}" for r in tm[tm.late].itertuples()] if len(tm) else []
+    return [f"{r.season} GW{r.target}" for r in tm[tm.late].itertuples()] if len(tm) else []
 
 
 def _weakest(res: dict) -> str:
@@ -135,9 +149,13 @@ def _concerns(res: dict) -> list[str]:
     out = []
     tm = res["timing"]
     for r in tm[tm.late].itertuples() if not tm.empty else []:
-        out.append(f"{r.season} GW{r.snapshot} snapshot (predicting GW{r.target}) is late: "
-                   f"its ep_next best matches the snapshot for GW{fmt(r.refers_to)} "
-                   f"(share {fmt(r.refers_share, 3)}). {r.note}".rstrip())
+        shares = ", ".join(f"{c.removeprefix('changed_')} {fmt(getattr(r, c), 3)}"
+                           for c in tm.columns if c.startswith("changed_"))
+        out.append(f"{r.season} GW{r.target}: the read's player fields differ from upstream's "
+                   f"last version before the deadline ({shares}). {r.note}".rstrip())
+    for r in tm[tm.not_upstream > 0].itertuples() if not tm.empty else []:
+        out.append(f"{r.season} GW{r.target}: {r.not_upstream} read players are not in "
+                   "upstream's last version before the deadline")
     n = res["counts"][["not_in_snapshot", "no_actual_row", "ambiguous", "ep_next_null"]].sum()
     if n.any():
         out.append("Evaluation-set edge cases over the window: " + ", ".join(
@@ -151,7 +169,10 @@ def render(res: dict, info: dict) -> str:
     """The report for a `run_backtest.run` result and `provenance.run_info` (+ `date`)."""
     s, preds, summary = res["settings"], res["predictors"], res["summary"]
     holdout = [x["id"] for x in s["seasons"] if x["id"] in s["holdout_seasons"]]
-    if "model" not in preds:
+    if "model" not in preds and res["components"]:
+        verdict = (f"none: component diagnostics ({', '.join(res['components'])}), no pass "
+                   "mark (phase 2 plan point 1); the combined model isn't built.")
+    elif "model" not in preds:
         verdict = "none, harness build (baselines only, development window)."
     elif not holdout:
         verdict = (f"none: development window only. Gate dry run "
@@ -168,8 +189,11 @@ def render(res: dict, info: dict) -> str:
         "**Code under test:**\n\n" + table(["Item", "Value"], [[k, v] for k, v in info.items()])
         + f"\n\nWindow: {windows_text}. Mode: {s['mode']}.",
         "**Headline results:**\n\n" + DEFINITIONS + "\n" + counts_table(res["counts"])
-        + "\n\n" + _headline(summary["all"]["headline"]) + "\n\nBy window (late snapshots "
-        "are the target gameweeks whose GW g-1 snapshot was written after the g deadline; "
+        + "\n\nReads skipped by design (`xp_backtest.expected_skips`): the target gameweeks "
+        "each function gave no prediction for, and why. Never scored.\n\n"
+        + skips_table(res["skips"].skips)
+        + "\n\n" + _headline(summary["all"]["headline"]) + "\n\nBy window (late reads, if "
+        "any, are the target gameweeks whose read held player fields from after the g deadline; "
         "see Leakage):\n\n" + _windows(summary) + "\n\n" + _gate(res["gate"], s),
         "**Calibration:** mean predicted against mean actual per xP bin, all target "
         "gameweeks.\n\n" + _calibration(summary, preds),
@@ -183,9 +207,8 @@ def render(res: dict, info: dict) -> str:
         f"{s['weakest']['minutes_window']} club-fixture gameweeks) with the largest MAE, of at "
         f"least {s['weakest']['min_rows']} rows.\n\n" + _weakest(res),
         "**Concerns:**\n\n" + ("\n".join(f"- {c}" for c in concerns) or "None"),
-        "**Open questions and blockers:**\n\n- Player fields (status, chance of playing, "
-        "price, ep_next) for 2025/26 and 2026/27 are to come from task 3's pre-deadline view "
-        "(decided 2026-11-24). Until it is wired in, `xp_inputs.pre_deadline_view` reads the "
-        f"GW g-1 snapshot (`player_fields: {s['player_fields']}`) and refuses a holdout "
-        "season, so this run's late snapshots stay in and are reported separately.",
+        "**Open questions and blockers:**\n\n- Gameweeks whose view is flagged "
+        "`checkout_ends_early` (2026/27 GW11-38 at the pinned checkout; none in 2025/26) "
+        "aren't left out of scoring yet: the loader has no accessor for the flags. Needed "
+        "before task 11's holdout look.",
     ]) + "\n"

@@ -22,14 +22,17 @@ BENCH = "ep_next"
 
 def windows(df: pd.DataFrame, early: tuple[int, int],
             late_gws: set[tuple[str, int]]) -> dict[str, pd.DataFrame]:
-    """The scored rows split for reporting: all, early season and the rest, and by whether
-    the GW g-1 snapshot was late (`late_gws` holds (season, target gameweek))."""
+    """The scored rows split for reporting: all, early season and the rest, and, if any read
+    was late (`late_gws` holds (season, target gameweek), from the read-timing audit), by
+    whether the read's player fields were as they stood before the deadline."""
     lo, hi = early
     is_early = df.gw.between(lo, hi)
-    is_late = pd.Series([(s, g) in late_gws for s, g in zip(df.season, df.gw, strict=True)],
-                        index=df.index, dtype=bool)
-    return {"all": df, f"GW{lo}-{hi}": df[is_early], f"GW{hi + 1}+": df[~is_early],
-            "pre-deadline snapshots": df[~is_late], "late snapshots": df[is_late]}
+    out = {"all": df, f"GW{lo}-{hi}": df[is_early], f"GW{hi + 1}+": df[~is_early]}
+    if late_gws:
+        is_late = pd.Series([(s, g) in late_gws for s, g in zip(df.season, df.gw, strict=True)],
+                            index=df.index, dtype=bool)
+        out |= {"on-time reads": df[~is_late], "late reads": df[is_late]}
+    return out
 
 
 def _per_gw(df: pd.DataFrame, preds: Sequence[str]) -> pd.DataFrame:

@@ -26,11 +26,13 @@ def scored() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def test_windows_split_early_season_and_late_snapshots() -> None:
+def test_windows_split_early_season_and_late_reads() -> None:
     got = windows(scored(), early=(1, 5), late_gws={("s", 3)})
     assert {k: sorted(v.gw.unique()) for k, v in got.items()} == {
-        "all": [2, 3, 6], "GW1-5": [2, 3], "GW6+": [6], "pre-deadline snapshots": [2, 6],
-        "late snapshots": [3]}
+        "all": [2, 3, 6], "GW1-5": [2, 3], "GW6+": [6], "on-time reads": [2, 6],
+        "late reads": [3]}
+    # With every read on time the split would only repeat "all", so it is left out.
+    assert list(windows(scored(), early=(1, 5), late_gws=set())) == ["all", "GW1-5", "GW6+"]
 
 
 def test_headline_gives_errors_and_the_share_of_gameweeks_beating_ep_next() -> None:

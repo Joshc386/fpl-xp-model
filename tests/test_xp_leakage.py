@@ -25,7 +25,7 @@ from backtest.xp_leakage import (
     perturbation_case,
     refit_findings,
 )
-from backtest.xp_reads import static_findings
+from backtest.xp_reads import ReadOutsideCopyError, forbid_reads, static_findings
 
 import synth
 from elo_check_synth import synth_cfg_for
@@ -282,3 +282,90 @@ def test_static_findings_follow_relative_imports(tmp_path: Path,
     assert {p.name for p in scanned} == {"model.py", "helper.py", "other.py", "up.py",
                                          "__init__.py"}
     assert got == ["helper.py:2: read_csv", "other.py:1: open", "up.py:1: subprocess"]
+
+
+def test_static_findings_flag_the_pre_deadline_views_own_readers(tmp_path: Path) -> None:
+    """The view's reader and commit helpers bypass `load_as_of` (they read the view and the
+    checkout directly), so a model naming one is a finding."""
+    model = tmp_path / "viewpeek.py"
+    model.write_text(dedent("""\
+        from fpl.deadline_view import read_view
+        from fpl import pre_deadline
+        def f(a):
+            return read_view(a), pre_deadline.head_commit(a), pre_deadline.recorded_commit(a)
+        """), encoding="utf-8")
+    got, _ = static_findings([model], S["static_check"]["forbidden"], follow=[], trusted=[])
+    assert got == ["viewpeek.py:1: read_view", "viewpeek.py:4: head_commit",
+                   "viewpeek.py:4: read_view", "viewpeek.py:4: recorded_commit"]
+
+
+def test_static_findings_flag_pyarrows_buffer_and_dataset_readers(tmp_path: Path) -> None:
+    """pyarrow readers the read guard can't see (a memory map, C-level files) and the dataset
+    module, however it is imported, are findings; a variable named `dataset` is not."""
+    model = tmp_path / "arrowpeek.py"
+    model.write_text(dedent("""        import pyarrow as pa
+        import pyarrow.parquet as pq
+        import pyarrow.dataset as ds
+        from pyarrow import dataset as d2, feather, ipc
+        def f(p, dataset):
+            return pq.read_table(pa.memory_map(p)), pa.OSFile(p), feather.read_feather(p)
+        def g(p):
+            return ipc.open_file(p), pq.ParquetFile(p), pq.ParquetDataset(p), ds.dataset(p)
+        """), encoding="utf-8")
+    got, _ = static_findings([model], S["static_check"]["forbidden"], follow=[], trusted=[])
+    assert got == ["arrowpeek.py:3: pyarrow.dataset", "arrowpeek.py:4: pyarrow.dataset",
+                   "arrowpeek.py:6: OSFile", "arrowpeek.py:6: memory_map",
+                   "arrowpeek.py:6: read_feather", "arrowpeek.py:6: read_table",
+                   "arrowpeek.py:8: ParquetDataset", "arrowpeek.py:8: ParquetFile",
+                   "arrowpeek.py:8: open_file"]
+
+
+def test_parquet_entry_points_take_their_own_keyword_names(tmp_path: Path) -> None:
+    """The wrapped pyarrow entry points keep their own signatures: a keyword path is
+    announced and refused under a forbidden root, and works on an allowed file."""
+    import pyarrow.dataset as ds
+    import pyarrow.parquet as pq
+    real, ok = tmp_path / "real", tmp_path / "ok"
+    real.mkdir()
+    ok.mkdir()
+    for d in (real, ok):
+        pd.DataFrame({"a": [1]}).to_parquet(d / "x.parquet")
+    calls = [lambda f: pq.ParquetDataset(path_or_paths=f), lambda f: pq.ParquetFile(source=f),
+             lambda f: ds.dataset(source=f)]
+    for call in calls:
+        with forbid_reads([real]) as hits:
+            with pytest.raises(ReadOutsideCopyError):
+                call(str(real / "x.parquet"))
+            assert len(hits) == 1 and hits[0].endswith("x.parquet")
+            assert call(str(ok / "x.parquet")) is not None
+
+
+def test_a_parquet_read_under_a_forbidden_root_is_recorded_and_refused(tmp_path: Path) -> None:
+    """pyarrow reads Parquet in C++, past Python's `open` audit event."""
+    real = tmp_path / "real"
+    real.mkdir()
+    pd.DataFrame({"a": [1]}).to_parquet(real / "x.parquet")
+    with forbid_reads([real]) as hits, pytest.raises(ReadOutsideCopyError):
+        pd.read_parquet(real / "x.parquet")
+    assert len(hits) == 1 and hits[0].endswith("x.parquet")
+    assert pd.read_parquet(real / "x.parquet").a.tolist() == [1]  # outside a block: allowed
+
+
+def test_a_swallowed_parquet_read_of_the_real_data_fails_the_function(
+        case_dirs: tuple[Path, Path]) -> None:
+    src, _ = case_dirs
+    probe = src / "probe.parquet"
+    pd.DataFrame({"a": [1]}).to_parquet(probe)
+
+    def predict(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
+        try:
+            pd.read_parquet(probe)
+        except Exception:
+            pass
+        return HONEST(season, as_of_gw, mode)
+    try:
+        out = run_case(case_dirs, {"parquet": predict}, ["parquet"])
+    finally:
+        probe.unlink()
+    got = out["functions"]["parquet"]
+    assert got["changed"] is None and "outside the scratch copy" in got["error"]

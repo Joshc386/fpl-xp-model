@@ -18,6 +18,10 @@ from fpl.ingest import ROOT
 ModelFn = Callable[[str, int, str], pd.DataFrame]
 
 OUTCOMES = {"player": {"p60", "cs", "goals"}, "team": {"goals_for"}}
+HOLDOUT_WAITS = (
+    "--holdout is refused for now: it waits for a loader accessor for the pre-deadline view's "
+    "checkout_ends_early flags. Once that exists, the flagged target gameweeks will be left "
+    "out of scoring and counted; until then a holdout look would score them.")
 
 
 class HoldoutError(HarnessError):
@@ -58,8 +62,10 @@ def touched_seasons(s: dict) -> set[str]:
 
 
 def check_holdout(s: dict, allow_holdout: bool) -> None:
-    """Raises `HoldoutError`, before any read, if the run would touch a holdout season and the
-    switch is off."""
+    """Raises `HoldoutError`, before any read, if the holdout switch is on (refused for now,
+    `HOLDOUT_WAITS`) or the run would touch a holdout season with the switch off."""
+    if allow_holdout:
+        raise HoldoutError(HOLDOUT_WAITS)
     held = sorted(touched_seasons(s) & set(s["holdout_seasons"]))
     if held and not allow_holdout:
         raise HoldoutError(f"{held} is the holdout: it is scored only with --holdout, after "

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pandas as pd
 import pytest
-from backtest.elo_data import HarnessError
+from backtest.elo_check import load_settings
 from backtest.xp_inputs import (
     club_fixtures,
     last5_per_fixture,
@@ -37,7 +37,7 @@ def gw_rows(rows: list[tuple[int, int, int, int, int, int]]) -> pd.DataFrame:
 
 def players(rows: list[tuple[int, int]]) -> pd.DataFrame:
     return pd.DataFrame([{"player_id": p, "team_id": t, "position": "MID", "price_tenths": 50,
-                          "status": "a", "chance_next": None, "ep_next": 1.0}
+                          "status": "a", "chance_next": None, "selected_pct": 1.0, "ep_next": 1.0}
                          for p, t in rows])
 
 
@@ -99,26 +99,15 @@ def test_last5_is_points_per_club_fixture_over_the_last_five_fixture_gameweeks()
     assert last5_per_fixture(tables, 1, PREM, 5)[1] == pytest.approx(2.0)
 
 
-VIEW_SETTINGS = {"holdout_seasons": ["2026-2027"], "player_fields": "snapshot"}
-
-
-def test_the_pre_deadline_view_reads_the_snapshot_and_refuses_a_holdout_season() -> None:
+def test_the_player_fields_are_the_reads_dim_player_for_every_season() -> None:
+    """The backtest read's dim_player is the pre-deadline view (phase 2 task 3), so the holdout
+    needs no refusal of its own: `--holdout` guards it (`xp_settings.check_holdout`)."""
     dp = players([(1, 1)]).assign(web_name="x", news=None)
-    view = pre_deadline_view("2025-2026", {"dim_player": dp}, VIEW_SETTINGS)
+    view = pre_deadline_view({"dim_player": dp})
     assert list(view.columns) == ["player_id", "team_id", "position", "price_tenths", "status",
-                                  "chance_next", "ep_next"]
-    with pytest.raises(HarnessError, match="pre-deadline view"):
-        pre_deadline_view("2026-2027", {"dim_player": dp}, VIEW_SETTINGS)
-
-
-def test_switched_to_task_3s_view_both_seasons_wait_for_it() -> None:
-    dp = players([(1, 1)]).assign(web_name="x", news=None)
-    s = {**VIEW_SETTINGS, "player_fields": "task3"}
-    for season in ("2025-2026", "2026-2027"):
-        with pytest.raises(HarnessError, match="task 3"):
-            pre_deadline_view(season, {"dim_player": dp}, s)
-    with pytest.raises(HarnessError, match="player_fields"):
-        pre_deadline_view("2025-2026", {"dim_player": dp}, {**s, "player_fields": "master"})
+                                  "chance_next", "selected_pct", "ep_next"]
+    pd.testing.assert_frame_equal(view, dp[view.columns.tolist()])
+    assert "player_fields" not in load_settings()["xp_backtest"]
 
 
 def test_p60_baseline_is_the_recent_60_minute_rate_with_the_availability_override() -> None:

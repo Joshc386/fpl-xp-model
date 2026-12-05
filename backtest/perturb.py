@@ -1,7 +1,8 @@
 """Scratch copies of the upstream checkout, corrupted after a point in time, and a redirect.
 
 The real checkout under data/ is only ever read. `copy_upstream` copies the gameweek folders'
-files to a scratch directory; `corrupt_after` and `corrupt_within` rewrite that copy's
+files to a scratch directory, and `copy_data` adds the pre-deadline view a backtest read inside
+the copy needs; `corrupt_after` and `corrupt_within` rewrite that copy's
 `matches.csv` and `fixtures.csv` files (both carry result columns upstream); `redirect`
 points every `load_as_of` call at the copy through the loader's `use_data_copy`. Files are read
 and written as text, so every cell that isn't corrupted is kept exactly. No corruption touches
@@ -21,6 +22,8 @@ import numpy as np
 import pandas as pd
 
 from fpl.features import use_data_copy
+from fpl.ingest import ROOT
+from fpl.view_checkout import copy_view
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +70,21 @@ def copy_upstream(src: Path, dst: Path, seasons: list[str], files: list[str]) ->
                 path = folder / f"{name}.csv"
                 if path.exists():
                     shutil.copy2(path, out / path.name)
+
+
+def copy_data(src: Path, dst: Path, seasons: list[str], files: list[str], pcfg: dict,
+              root: Path = ROOT) -> None:
+    """A data copy a backtest read can use: the pre-deadline view of `seasons` (from the view
+    folder and checkout `pcfg` names, under `root`) and then `copy_upstream`'s files.
+
+    A read inside a data copy takes `dim_player` from the copy's own view and opens nothing
+    outside it (docs/data_contract.md, "Another data copy"). `fpl.view_checkout.copy_view`
+    puts the view there, first refusing (`ViewError`) a missing view or one built from another
+    checkout commit, so a stale view stops the run before anything is copied.
+    """
+    copy_view(root / pcfg["paths"]["pre_deadline_dir"], root / pcfg["upstream"]["checkout_path"],
+              dst, seasons)
+    copy_upstream(src, dst, seasons, files)
 
 
 def restore_season(src: Path, dst: Path, season: str,

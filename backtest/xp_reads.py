@@ -9,28 +9,36 @@
   (`sys.addaudithook`), installed on the first block (a hook can't be removed, and it costs
   about 8% on a loader read). While a block is active it guards every thread, so a read moved
   to a new thread is caught too (the harness itself is single-threaded). Paths are compared
-  after `os.path.realpath`, so a junction or link to the real data is caught. C-level readers
-  that bypass Python's `open` (pyarrow's Parquet reader) aren't seen, which is one reason for
-  the static check.
+  after `os.path.realpath`, so a junction or link to the real data is caught. pyarrow reads
+  Parquet in C++, past Python's `open`, so its path-first entry points (`ParquetFile`,
+  `ParquetDataset`, `pyarrow.dataset.dataset`, which `pd.read_parquet` and `pq.read_table`
+  go through when given a path) are wrapped to raise a `pyarrow.read` audit event naming each
+  path first. That is all the runtime guard covers on the pyarrow side.
 * **The static check** (`static_findings`): the model's source files, and the `fpl` modules they
   import (except the trusted loader and config modules), must not name a reader that bypasses
   the loader, give `load_as_of` its own `cfg` or `root`, import it under another name, or
   import anything from `backtest` (the snapshot-timing audit reads git history, and no
-  predictor may import it: data contract, "Point-in-time loader").
+  predictor may import it: data contract, "Point-in-time loader"). It is the backstop for
+  what the read guard can't see: buffer and C-level readers (`memory_map`, `OSFile`,
+  `pyarrow.csv`, `pyarrow.ipc`, feather) and a `from pyarrow.dataset import dataset` made
+  before the wrapper is installed, which keeps the unwrapped function. Imported names are
+  also matched in their qualified form (`from pyarrow import dataset` is `pyarrow.dataset`).
 """
 
 from __future__ import annotations
 
 import ast
+import functools
 import importlib.util
+import inspect
 import os
 import sys
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-PATH_EVENTS = {"open", "os.listdir", "os.scandir", "glob.glob"}
+PATH_EVENTS = {"open", "os.listdir", "os.scandir", "glob.glob", "pyarrow.read"}
 PROCESS_EVENTS = {"subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.startfile"}
 LOADER = "load_as_of"
 
@@ -75,11 +83,45 @@ def _audit(event: str, args: tuple) -> None:
 _INSTALLED: list[bool] = []
 
 
+def _announce(source: object) -> None:
+    """Raise the `pyarrow.read` audit event for each path in a pyarrow source."""
+    for s in source if isinstance(source, list | tuple) else [source]:
+        if isinstance(s, str | bytes | os.PathLike):
+            sys.audit("pyarrow.read", s)
+
+
+def _wrap_pyarrow() -> None:
+    """Make pyarrow's Parquet entry points announce their paths (they read in C++, past
+    `open`). The classes keep their identity: only `__init__` is wrapped. Each wrapper takes
+    any arguments, finds the path as the first positional or the callable's own keyword name
+    (`source`, or `ParquetDataset`'s `path_or_paths`), and passes everything on unchanged."""
+    try:
+        import pyarrow.dataset as ds
+        import pyarrow.parquet as pq
+    except ImportError:
+        return
+
+    def announcing(orig: Callable, name: str, skip: int) -> Callable:
+        """`orig` wrapped to announce its path argument; `skip` leading positionals (`self`)
+        come before it."""
+        @functools.wraps(orig)
+        def call(*a: object, **k: object) -> object:
+            _announce(a[skip] if len(a) > skip else k.get(name))
+            return orig(*a, **k)
+        return call
+
+    for cls in (pq.ParquetFile, pq.ParquetDataset):
+        first = list(inspect.signature(cls.__init__).parameters)[1]
+        cls.__init__ = announcing(cls.__init__, first, 1)
+    ds.dataset = announcing(ds.dataset, list(inspect.signature(ds.dataset).parameters)[0], 0)
+
+
 @contextmanager
 def forbid_reads(roots: Sequence[Path]) -> Iterator[list[str]]:
     """Inside the block, fail and record (in the yielded list) every open or listing under
     `roots` and every process started, in any thread. Blocks nest; the innermost applies."""
     if not _INSTALLED:
+        _wrap_pyarrow()
         sys.addaudithook(_audit)
         _INSTALLED.append(True)
     hits: list[str] = []
@@ -153,6 +195,9 @@ def _file_findings(tree: ast.AST, forbidden: set[str]) -> set[tuple[int, str]]:
     for node in ast.walk(tree):
         hits |= {(node.lineno, n) for n in _names(node) if n in forbidden
                  or _within(n, ["backtest"])}
+        if isinstance(node, ast.ImportFrom):  # `from pyarrow import dataset`: pyarrow.dataset
+            hits |= {(node.lineno, q) for a in node.names
+                     if (q := f"{node.module}.{a.name}") in forbidden}
         if isinstance(node, ast.Call) and _called(node) in loaders:
             hits |= {(node.lineno, f"{LOADER}({k.arg}=)") for k in node.keywords
                      if k.arg in ("cfg", "root")}

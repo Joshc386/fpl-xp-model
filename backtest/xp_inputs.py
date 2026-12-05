@@ -3,8 +3,8 @@ the evaluation set's start rule and the baselines.
 
 Every table comes from `read`, which looks `fpl.features.load_as_of` up at each call (so it
 holds no reference the loader's test doubles would miss). The status, chance of playing,
-price and `ep_next` the harness uses are read in one place, `pre_deadline_view`, so that the
-holdout's pre-deadline view (phase 2 task 3) can replace it there.
+price and `ep_next` the harness uses are read in one place, `pre_deadline_view`: the read's
+`dim_player`, which is the pre-deadline view (phase 2 task 3).
 """
 
 from __future__ import annotations
@@ -16,13 +16,12 @@ import pandas as pd
 import yaml
 
 import fpl.features
-from backtest.elo_data import HarnessError
 from fpl.ingest import ROOT
 from fpl.player_metrics import player_metrics
 
 SCORING = ROOT / "config" / "scoring.yaml"
 VIEW_COLUMNS = ["player_id", "team_id", "position", "price_tenths", "status", "chance_next",
-                "ep_next"]
+                "selected_pct", "ep_next"]
 
 
 def long_min_minutes(path: Path = SCORING) -> int:
@@ -36,25 +35,16 @@ def read(season: str, as_of_gw: int, mode: str) -> dict[str, pd.DataFrame]:
     return fpl.features.load_as_of(season, as_of_gw, mode)
 
 
-def pre_deadline_view(season: str, tables: dict[str, pd.DataFrame], s: dict) -> pd.DataFrame:
-    """Each player's club, position, price, status, chance of playing and `ep_next` as known
-    before the next deadline. The one place the harness reads them.
+def pre_deadline_view(tables: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Each player's club, position, price, status, chance of playing, ownership and `ep_next`
+    as known before the next deadline. The one place the harness reads them.
 
-    `s["player_fields"]` is the switch. Task 3's pre-deadline view (upstream's last commit
-    before each deadline) covers 2025/26 and 2026/27 (decided 2026-11-24); until it is wired in
-    here, "snapshot" reads the as-of read's `dim_player` (the GW g-1 snapshot, whose late
-    versions the timing audit reports) and refuses a holdout season, and "task3" refuses
-    every season. Raises `HarnessError`.
+    They are the backtest read's `dim_player`: at as-of 1-37 the loader takes it from the
+    pre-deadline view of GW as-of + 1, upstream's master files at its last commit before that
+    deadline, and refuses a missing or stale view (phase 2 task 3; docs/data_contract.md,
+    "Point-in-time loader"). The snapshot-timing audit checks those fields against upstream's
+    git history independently.
     """
-    source = s["player_fields"]
-    if source == "task3":
-        raise HarnessError(f"{season}: player_fields is task3, but task 3's pre-deadline view "
-                           "isn't wired in yet")
-    if source != "snapshot":
-        raise HarnessError(f"player_fields must be snapshot or task3, got {source!r}")
-    if season in s["holdout_seasons"]:
-        raise HarnessError(f"{season} is a holdout season: its player fields must come from "
-                           "the pre-deadline view (phase 2 task 3), which isn't wired in yet")
     return tables["dim_player"][VIEW_COLUMNS].copy()
 
 
@@ -181,7 +171,7 @@ def baselines(season: str, as_of_gw: int, mode: str, *, s: dict, prem: str) -> p
     `p_60` baseline (`p60_base`). `s` is the `xp_backtest` settings.
     """
     tables = read(season, as_of_gw, mode)
-    view = pre_deadline_view(season, tables, s)
+    view = pre_deadline_view(tables)
     target = as_of_gw + 1
     fixtures = view.team_id.map(club_fixtures(tables["fact_fixture"], target, prem)).fillna(0)
     ppg = player_metrics(tables, as_of_gw, prem).set_index("player_id").ppg

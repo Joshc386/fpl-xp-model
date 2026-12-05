@@ -39,7 +39,7 @@ from backtest.elo_leakage import after_as_of_case, peeking_goals, within_gamewee
 from backtest.elo_metrics import league_means, poisson_nll
 from backtest.elo_report import render
 from backtest.elo_summary import POOLED, group_summary, ratings_table, split_groups, verdict
-from backtest.perturb import Corruption, Redirect, copy_upstream, redirect
+from backtest.perturb import Corruption, Redirect, copy_data, redirect
 from backtest.provenance import SETTINGS, report_path, run_info
 from fpl.features import load_as_of
 from fpl.ingest import ROOT, load_config, upstream_data_dir
@@ -202,7 +202,7 @@ def run_leakage(s: dict, models: Models, pcfg: dict, src: Path, point: Redirect)
            "planted_leak": peeking_goals}
     with tempfile.TemporaryDirectory(prefix="elo_check_") as tmp:
         dst = Path(tmp) / "data"
-        copy_upstream(src, dst, [x for x, _, _ in _seasons(s)], s["upstream_files"])
+        copy_data(src, dst, [x for x, _, _ in _seasons(s)], s["upstream_files"], pcfg)
         after = [after_as_of_case(fns, k["season"], int(k["as_of"]), src, dst, point, rng, c,
                                   s["mode"], controls=["elo_ratings", "elo_goals"])
                  for k in p["cases"]]

@@ -278,3 +278,9 @@ When a gap is fixed, delete its entry and log the fix in `docs/decisions.md`.
   - **Effect:** none in CI, which builds from scratch each run. Each
     season's `manifest.json` records its upstream commit, so a mix is
     detectable locally.
+
+- **The read-timing audit crashes on a duplicate club code** (2026-12-05).
+  - **Gap:** if upstream `teams.csv` has the same `code` twice at an audited commit, mapping `team_code` to `id` in `backtest/snapshot_timing.py` raises and the backtest stops.
+  - **Effect:** none so far; no audited commit has a duplicate. The failure is loud, never a silent pass.
+  - **Fix before:** upstream shows a duplicate, or the audit's next change.
+  - **Idea:** raise a clear error naming the commit and code, with a synthetic test.

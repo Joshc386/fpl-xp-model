@@ -72,9 +72,13 @@ def player_rows(out: pd.DataFrame, gw: int, scored: pd.DataFrame, final: dict, c
                 outcome: str, europe: set[int], long_minutes: int) -> pd.DataFrame:
     """The component's rows for gameweek `gw` for the evaluation set's players (`scored`, the
     gameweek's scored rows), with `pred`, the `outcome` (module docstring), `p60_base`,
-    `team_id` (the GW g-1 club) and `europe`."""
+    `team_id` (the GW g-1 club), `europe` and `started`: whether he entered the evaluation set
+    by starting one of his club's previous matches (`xp_inputs.started_recently`, an
+    unresolved double included), which uses no outcome information, unlike entering only by
+    playing in g."""
     rows = _rows_for(out, gw, column, "player").merge(
-        scored[["player_id", "team_id", "fixtures", "minutes", "goals_conceded", "p60_base"]],
+        scored[["player_id", "team_id", "fixtures", "minutes", "goals_conceded", "p60_base",
+                "started"]],
         on="player_id", how="inner")
     pm = final["fact_player_match"][["player_id", "match_id", "minutes", "goals"]]
     rows = rows.merge(pm.rename(columns={"minutes": "match_minutes"}),
@@ -93,7 +97,7 @@ def player_rows(out: pd.DataFrame, gw: int, scored: pd.DataFrame, final: dict, c
         y = rows.goals.fillna(0)
     rows = rows.assign(outcome=np.asarray(y, dtype="int64"), europe=rows.team_id.isin(europe))
     return rows[["player_id", "match_id", "gw", "team_id", "pred", "outcome", "p60_base",
-                 "europe"]].reset_index(drop=True)
+                 "europe", "started"]].reset_index(drop=True)
 
 
 def team_rows(out: pd.DataFrame, gw: int, final: dict, column: str,
