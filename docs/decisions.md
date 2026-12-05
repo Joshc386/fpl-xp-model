@@ -3840,3 +3840,6 @@ The main session checked each question against upstream's git history first. Jos
   3. **The early-season blend is task 7c,** after 7b. 2025/26 reads get it only once task 2 loads 2024/25, so the development window won't test it until then.
   4. **`fpl.models.attack_tune`** (logs only) makes k's rule reproducible, in 7c.
 - **Accepted for the validator's diagnostics:** a backup inherits his club's position prior (Beto 0.391 after 31 minutes in 2026/27); a mid-season mover keeps both clubs' history.
+
+### 2026-12-05: main - attack hand-off pinned before task 7b (contract change)
+- **Contract, "Component hand-offs":** `attack(season, as_of_gw, mode)` returns the `player_minutes` rows with `team_id`, `xg`, `xa`, `xp_goals`, `xp_assists`. `xa` is expected FPL assists, as brief 6.3 defines "expected assists"; bonus (task 9) reads it as such. Why: the old row named columns only, with no rows or meaning, and 7a's `attack_shares` already uses `npxg`/`xa` for season-to-date totals, so the hand-off had to be unambiguous before 7b. `attack_shares` stays internal.
