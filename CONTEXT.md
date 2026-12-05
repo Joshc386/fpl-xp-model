@@ -108,6 +108,10 @@ _Avoid_: correlation (unqualified), rating agreement
 The **outside-source Elo check**'s fail verdict on the pooled windows: either our mean per-match log-loss difference from beyondELO's is above zero by more than two standard errors, or our log-loss isn't below the no-skill baseline's. A separate Elo agent then rebuilds the Elo component before phase 2's Dixon-Coles work starts.
 _Avoid_: bad Elo, Elo fail
 
+**Own-goal rate**:
+League own goals ÷ league goals, from the same point-in-time read as the team goals pool. A club's expected goals include own goals in its favour, which no player is credited with, so the attack removes this share before splitting a club's non-penalty goals among its players. One league-wide rate, never per club.
+_Avoid_: OG share (unqualified)
+
 **Development window**:
 2025/26 in full. The modeller tunes and iterates against it freely, and the model-validator's diagnostics on it carry no pass mark. In phase 2, only the holdout (2026/27 to date) decides the acceptance gate.
 _Avoid_: training set, dev set
