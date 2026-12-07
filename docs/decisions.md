@@ -3864,3 +3864,12 @@ The main session checked each question against upstream's git history first. Jos
 - **Config:** `attack_tune.season: "2025-2026"`, `attack_tune.as_of_gameweeks: [1, 37]`, `attack_tune.prior_minutes_grid` (the 14 values). The horizon is the existing `max_horizon`.
 - **Choices the rule left open:** realised values come from one read as of the last gameweek any window reaches (38); a player who plays in a window but is missing from that read's `dim_player` has no share and is left out (counted in the log). Guards refuse the newest or current season (the holdout), as-of gameweeks outside 1..37, and a negative or duplicate grid value, before any read.
 - **Result:** reproduces k = 900 (config matches); run the command for the curve (it is logs only). Runtime about 40 s.
+
+### 2026-12-07: main - no subagents from now on (Josh)
+- **Call (Josh):** no subagents for the rest of the project, project or global (QA, Code Review included). The five agent files move from `.claude/agents/` to `.claude/agents-off/`. Why: despite trimming agent files, task sizes and context (the 2026-12-05 cost plan), agent work still took far too long and used too many tokens.
+- **What replaces the role separation (Josh took the main session's four recommendations):**
+  1. **Josh signs off each phase** from its report: the backtest report for phases 2 and 3, the acceptance checks for 1, 4 and 5. The main session never signs off its own phase.
+  2. **The backtest stays honest:** harness changes and model changes go in separate commits; any change to how the harness scores (metrics, evaluation set, gate) is logged here before the run that uses it. Holdout rules are unchanged, except that holdout figures now go to Josh and nothing a look scored changes afterwards without his call. Dropped: "the validator never sees the modeller's reasoning", which can't hold in one session.
+  3. **No review agent:** the full suite and ruff run before every commit. `/code-review` also starts subagents, so it runs only when Josh asks.
+  4. **Docs:** CLAUDE.md "How work is organised", brief sections 7, 13 and 14 (the agent roster becomes "Working rules"), `CONTEXT.md`'s development-window and holdout-look terms, and the phase 2 plan's task header.
+- **Order (Josh):** commit the 2026-12-07 attack diagnostics; then the per-position assists ratio (its trigger in the 2026-12-05 decision, a position bias in the diagnostics, has now fired); then task 2 (2024/25).

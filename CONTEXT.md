@@ -105,7 +105,7 @@ Spearman's rank correlation between the **Elo rating** and the **beyondELO ratin
 _Avoid_: correlation (unqualified), rating agreement
 
 **Poor Elo rating**:
-The **outside-source Elo check**'s fail verdict on the pooled windows: either our mean per-match log-loss difference from beyondELO's is above zero by more than two standard errors, or our log-loss isn't below the no-skill baseline's. A separate Elo agent then rebuilds the Elo component before phase 2's Dixon-Coles work starts.
+The **outside-source Elo check**'s fail verdict on the pooled windows: either our mean per-match log-loss difference from beyondELO's is above zero by more than two standard errors, or our log-loss isn't below the no-skill baseline's. The Elo component is then rebuilt before phase 2's Dixon-Coles work starts.
 _Avoid_: bad Elo, Elo fail
 
 **Own-goal rate**:
@@ -113,11 +113,11 @@ League own goals ÷ league goals, from the same point-in-time read as the team g
 _Avoid_: OG share (unqualified)
 
 **Development window**:
-2025/26 in full. The modeller tunes and iterates against it freely, and the model-validator's diagnostics on it carry no pass mark. In phase 2, only the holdout (2026/27 to date) decides the acceptance gate.
+2025/26 in full. The model is tuned and iterated against it freely, and the backtest's diagnostics on it carry no pass mark. In phase 2, only the holdout (2026/27 to date) decides the acceptance gate.
 _Avoid_: training set, dev set
 
 **Holdout look**:
-Any scoring of the model or a component on 2026/27 to date. Each is approved by Josh and logged in `docs/decisions.md` before it runs; its 2026/27 figures go to Josh and the main session only, never to an agent that builds or tunes the thing scored. The **outside-source Elo check**'s 2026/27 window is the third look; it runs again only after a **poor Elo rating** and a rebuild.
+Any scoring of the model or a component on 2026/27 to date. Each is approved by Josh and logged in `docs/decisions.md` before it runs; its 2026/27 figures go to Josh, and nothing the look scored changes afterwards without his call, logged in `docs/decisions.md` (since 2026-12-07 the main session both builds and scores). The **outside-source Elo check**'s 2026/27 window is the third look; it runs again only after a **poor Elo rating** and a rebuild.
 _Avoid_: test-set peek, validation run
 
 ### Player metrics (`players.csv`)
@@ -163,7 +163,7 @@ _Avoid_: freshness, staleness
 ## Flagged ambiguities
 
 - "Current gameweek" (FPL's `is_current`, `meta.current_gw`) means the **as-of gameweek**, not the gameweek being predicted. Upstream's `is_current` and `is_next` flags are not used to find the **next gameweek**: they update only when upstream refreshes, hours after a deadline.
-- "Elo check" has two meanings: the model-validator's **Elo component check** (task 4, brief section 7; tests the Elo rating against ClubElo and results, with pass marks) and the **outside-source Elo check**. Name the one you mean. Bare "Elo" is also ambiguous: say **Elo rating** for ours and **Upstream Elo** for ClubElo's. FPL's team "strength" ratings are a third, unrelated measure.
+- "Elo check" has two meanings: the **Elo component check** (task 4, brief section 7; tests the Elo rating against ClubElo and results, with pass marks) and the **outside-source Elo check**. Name the one you mean. Bare "Elo" is also ambiguous: say **Elo rating** for ours and **Upstream Elo** for ClubElo's. FPL's team "strength" ratings are a third, unrelated measure.
 - The processed table `fact_fixture` holds **matches** from every competition, despite its name; only its Premier League rows are **fixtures**.
 - "Time decay" in the Dixon-Coles team-goals fit down-weights *past* matches when fitting, and stays. It is unrelated to the (absent) decay across a **horizon**.
 - "Snapshot" means a gameweek folder's files as they stand today, which upstream may have rewritten after the next deadline. Player fields known before a deadline are the **pre-deadline view**, not a snapshot. In 2025/26 GW2-3 the two differ even at the same commit, because upstream had already started the next gameweek's master rows.

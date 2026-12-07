@@ -10,26 +10,24 @@ A Python pipeline that predicts FPL expected points (xP) for every Premier Leagu
 * If code, an agent file and the brief disagree, the brief wins. Flag the conflict; never resolve it silently.
 
 ## How work is organised
-The main session orchestrates: it plans, writes each subagent's task, reads every report, and is the only place a contract change is approved. Agents: data-engineer, expected-points-modeller, model-validator, optimiser, excel-builder, plus the global `qa` and `code-reviewer` agents (`~/.claude/agents/`).
+The main session does all the work itself, with no subagents (decided 2026-12-07; the retired agent files are in `.claude/agents-off/`). It plans, builds, tests, runs the backtest and keeps the docs; Josh signs off phases.
 
-* One task of 2–3 items per subagent call. Subagents start cold, so each task message states the task, the phase, the brief sections to read, the files in scope and what "done" means.
 * One task per main session. At about 500k context (50% of the 1M window), finish the current step and hand off with `/handoff`: quality drops beyond half the window.
-* The main session reads agents' reports, not code, apart from the targeted reads it needs to write exact file:function pointers.
-* Long jobs (backtest re-runs, the full suite) run in the main session, in the background. Build and fix tasks end at "the affected tests pass"; verdict tasks still run their own backtest.
-* Work in the phase order of brief section 13. A phase starts only after the previous phase's acceptance criteria are checked: by the model-validator for phases 2 and 3, by QA for phases 1, 4 and 5. The agent that did the work never signs off its own phase.
-* Never forward the expected-points-modeller's report or reasoning to the model-validator. Give it only its task, the commit to test and the brief.
-* Only the excel-builder writes to excel/. The main session owns config/scoring.yaml (fill it from the official 2026/27 FPL rules and cite the source in docs/decisions.md).
+* Tests first. Run the affected tests while building; run the full suite and ruff before each commit (long runs in the background).
+* Work in the phase order of brief section 13. A phase starts only after Josh signs off the previous one from its report: the backtest report for phases 2 and 3, the acceptance checks for phases 1, 4 and 5. The main session never signs off its own phase.
+* Keep the backtest honest: harness changes (`backtest/`) and model changes go in separate commits, and any change to how the harness scores (metrics, evaluation set, gate) is logged in docs/decisions.md before the run that uses it.
+* The main session owns config/scoring.yaml (fill it from the official 2026/27 FPL rules and cite the source in docs/decisions.md).
 
-**Contract changes:** an agent proposes in its report; the main session approves or rejects; on approval update docs/data_contract.md (and the brief if affected) and log it in docs/decisions.md *before* any code changes; tell dependent agents in their next task message.
+**Contract changes:** update docs/data_contract.md (and the brief if affected) and log the change in docs/decisions.md *before* any code changes.
 
 ## Conventions
-* Python 3.13, pandas, pytest. Agents run the tests their task names before reporting done; the main session runs the full suite.
+* Python 3.13, pandas, pytest.
 * No hardcoded constants: points values in config/scoring.yaml, model settings in config/model.yaml, optimiser settings in config/optimiser.yaml.
 * Money is £0.1m units internally, £m to one decimal place in output. Times are UTC ISO 8601. Columns are snake_case.
-* Outside the data-engineer's own code, read data only through `load_as_of` in src/fpl/features.py.
+* Model and backtest code reads data only through `load_as_of` in src/fpl/features.py.
 * Never write to outputs/ by hand (only the workflow publishes). Never commit data/.
 * Before committing anything under excel/, run the full suite on Windows with Excel installed; CI skips the 8 Excel tests (decided 2026-11-17).
-* **Holdout (2026/27):** any command marked HOLDOUT below needs Josh's approval first, logged in docs/decisions.md beforehand. Builders never open the beyondELO reports.
+* **Holdout (2026/27):** any command marked HOLDOUT below needs Josh's approval first, logged in docs/decisions.md beforehand. Holdout figures go to Josh; after a look, change nothing it scored without his call, logged in docs/decisions.md. Don't open the beyondELO reports unless Josh asks (they hold holdout figures).
 * Small commits, one task each, with a message saying what changed and why.
 
 ## Commands

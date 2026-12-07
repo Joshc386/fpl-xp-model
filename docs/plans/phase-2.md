@@ -4,13 +4,12 @@ Status: reviewed with `/grill-with-docs` and approved by Josh on 2026-11-18;
 started on 2026-11-19. Terms are defined in `CONTEXT.md`; decisions are
 logged in `docs/decisions.md`.
 
-**Goal (brief section 13):** the expected-points-modeller builds the xP
-components in order: minutes, team goals, attack, defence, bonus, then the
-combined xP. The model-validator builds the walk-forward backtest harness in
-parallel.
+**Goal (brief section 13):** build the xP components in order: minutes,
+team goals, attack, defence, bonus, then the combined xP, with the
+walk-forward backtest harness alongside.
 
 **Done when:** the acceptance gate in brief section 7 passes on the holdout,
-and the report is committed. The model-validator signs off.
+and the report is committed. Josh signs off.
 
 **Started:** on 2026-11-19, when phase 1 was signed off after Josh's hand
 test. The Elo gate on the Dixon-Coles work passed on 2026-11-18 (Josh's verdict:
@@ -18,12 +17,12 @@ not a poor Elo rating).
 
 ## Tasks, in order
 
-Each task is one subagent call. It writes tests first, runs `pytest` and
-reports back. Then the Code Review agent reviews it, and only then is it
-committed to `main` and pushed. Every contract change is approved by the main
-session and written to `docs/data_contract.md` before its code. The
-data-engineer's tasks run one at a time, because they share `clean.py` and
-the contract; so do the modeller's.
+Until 2026-12-07 each task was one subagent call, and the Owner column
+names the agent that did it. Since then the main session does every task
+itself: tests first, then the full suite and ruff before it is committed to
+`main` and pushed. Every contract change is written to
+`docs/data_contract.md` before its code. Harness and model changes go in
+separate commits.
 
 | # | Owner | Task | Needs | Done means |
 | --- | --- | --- | --- | --- |

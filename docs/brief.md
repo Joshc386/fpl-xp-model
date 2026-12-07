@@ -8,7 +8,7 @@ Josh is the first user; anyone given the workbook is the second. Users need Exce
 
 | Area | Success criterion | Checked by |
 | --- | --- | --- |
-| Model accuracy | xP beats FPL's own `ep_next` on mean absolute error across the walk-forward backtest | Validator report |
+| Model accuracy | xP beats FPL's own `ep_next` on mean absolute error across the walk-forward backtest | Backtest report |
 | Calibration | Mean actual points within ±0.3 of mean predicted in every xP bin with ≥200 player-gameweeks | Calibration table in the report |
 | Freshness | Each run (every 3 hours, at 00:23 to 21:23 UTC) publishes the newest upstream commit that existed when it started | `meta.upstream_commit` vs upstream's latest commit at run start |
 | Reliability | Outputs that fail validation are never published | GitHub Actions run history |
@@ -122,8 +122,8 @@ All data comes from [olbauday/FPL-Core-Insights](https://github.com/olbauday/FPL
 11. Credit the upstream repo with a link on the workbook's README sheet, as its author asks.
 12. **Elo is computed in-house.** Upstream takes Elo from ClubElo, whose API returned HTTP 502 on 2026-11-08 and 09. The 2026/27 `teams.elo` column is null and match Elo stops after GW2.
     - **Upstream Elo is a genuine before-match rating only in 2025/26 GW1–26 and GW33** (checked 2026-11-12 and 13). In GW27–32 it is stuck at each club's GW26 value. From GW34 every value is ClubElo's end-of-season rating (after GW38) stamped onto those matches, so it already includes later results. The 2026/27 GW1–2 values repeat that end-of-season rating, and it is null from GW3.
-    - **Data-engineer:** passes upstream's ClubElo values through unchanged, so every season is available. Per match they are the kickoff ratings (`home_upstream_elo`, `away_upstream_elo`), kept for Premier League matches only. Per club, `dim_team.upstream_elo` is the club's latest Premier League kickoff rating in the read. Two upstream sources are not used: in 2025/26, `teams.elo` in folders GW1–25 holds GW26-era ratings, and cup rows hold end-of-season ratings.
-    - **Elo component (expected-points-modeller):** computes the model's own Elo ratings over finished Premier League results, from 2025/26 GW1 on. Each season starts from ClubElo where upstream has a value:
+    - **Data pipeline:** passes upstream's ClubElo values through unchanged, so every season is available. Per match they are the kickoff ratings (`home_upstream_elo`, `away_upstream_elo`), kept for Premier League matches only. Per club, `dim_team.upstream_elo` is the club's latest Premier League kickoff rating in the read. Two upstream sources are not used: in 2025/26, `teams.elo` in folders GW1–25 holds GW26-era ratings, and cup rows hold end-of-season ratings.
+    - **Elo component:** computes the model's own Elo ratings over finished Premier League results, from 2025/26 GW1 on. Each season starts from ClubElo where upstream has a value:
       - every 2025/26 club from its 2025/26 GW1 kickoff Elo;
       - at the start of a later season, a club with an upstream Elo at its last Premier League match of the previous season is re-seeded from it (for 2026/27, ClubElo's end-of-season 2025/26 rating), and otherwise carries its own rating;
       - a promoted club from its first upstream Elo in the new season (Coventry, Hull and Ipswich from their 2026/27 GW1–2 rows).
@@ -141,7 +141,7 @@ All data comes from [olbauday/FPL-Core-Insights](https://github.com/olbauday/FPL
 
 ## Data contract
 
-Every agent builds against these schemas. A change means updating this section and `docs/data_contract.md` first, then telling the agents that depend on it.
+All code builds against these schemas. A change means updating this section and `docs/data_contract.md` first.
 
 **Processed tables** (internal; Parquet in `data/processed/`, not committed)
 
@@ -184,7 +184,7 @@ The `upstream_elo` columns hold upstream ClubElo exactly as provided (frozen for
 
 **Point-in-time loader**
 
-Outside the data-engineer's own code, every agent reads data through `load_as_of(season, as_of_gw, mode)` in `src/fpl/features.py`. It is the main guard against leakage.
+Model and backtest code reads data only through `load_as_of(season, as_of_gw, mode)` in `src/fpl/features.py`. It is the main guard against leakage.
 
 - **Backtest mode:** the processed tables as they stood at the end of `GW{as_of_gw}`, built from that snapshot and earlier. It never reads master files. It holds Premier League fixtures up to `as_of_gw`, plus cup and European matches that kicked off before the next deadline. Later Premier League fixtures appear as schedule only, and later cup and European matches are left out (details in `docs/data_contract.md`).
 - **Live mode:** the same, with current status, news, chance of playing and price overlaid from the master files.
@@ -192,7 +192,7 @@ Outside the data-engineer's own code, every agent reads data through `load_as_of
 
 **Component hand-offs** (internal to the model)
 
-Each model component exposes a function that takes `season`, `as_of_gw` and `mode` (passed to `load_as_of`) and returns a DataFrame, per player per fixture unless noted. Every output carries its keys: `player_id` (or `team_id`), `match_id` and `gw`. The model-validator reads `p_60` and `p_cs` from these for its component checks. Components return DataFrames; in phase 1, `export.py` writes `elo_ratings.csv` and `fixture_difficulty.csv` from them.
+Each model component exposes a function that takes `season`, `as_of_gw` and `mode` (passed to `load_as_of`) and returns a DataFrame, per player per fixture unless noted. Every output carries its keys: `player_id` (or `team_id`), `match_id` and `gw`. The backtest reads `p_60` and `p_cs` from these for its component diagnostics. Components return DataFrames; in phase 1, `export.py` writes `elo_ratings.csv` and `fixture_difficulty.csv` from them.
 
 | Component | Module | Depends on | Output columns |
 | --- | --- | --- | --- |
@@ -237,7 +237,7 @@ Minutes is the largest source of xP error, so it gets the most care.
 - **v2 method:** reuse the Dixon-Coles approach from the betting bot. Fit attack and defence ratings on xG-weighted goals with time decay and a home advantage term. Built only if the first full backtest's weakest areas point at team goals, with that backtest as its regression test.
 - **The Elo goals model:** a Poisson model driven by the Elo-rating gap and home advantage. It is built in phase 1, fitted only on results up to and including the as-of gameweek (the finished results in the read; a finished result is final, unlike bonus), and supplies `fixture_difficulty.csv` until phase 3.
 - **Inputs:** Premier League results and team xG from `matches.csv`, this season and last; the Elo ratings from the Elo component (data rule 12). 2025/26 has no earlier season loaded, so the Elo goals model fits on 2025/26 alone; its minimum sample is set in `config/model.yaml`.
-- **Gate:** Dixon-Coles work starts only after Josh's own comparison of our Elo ratings with an outside Elo source. If the ratings are poor (a **poor Elo rating**, `CONTEXT.md`), a separate Elo agent rebuilds the Elo component first.
+- **Gate:** Dixon-Coles work starts only after Josh's own comparison of our Elo ratings with an outside Elo source. If the ratings are poor (a **poor Elo rating**, `CONTEXT.md`), the Elo component is rebuilt first.
 - **Promoted teams:** an Elo-based prior for `lambda_for` and `lambda_against` until they have about 6 matches. Their `lambda_pen` shrinks toward the league mean like every club's (decided 2026-11-25).
 
 ### 3. Attacking returns
@@ -307,7 +307,7 @@ E[\text{goals}_{i,f}] = \lambda^{np}_{f} \cdot \text{share}_i \cdot \frac{m_{i,f
 
 ## Validation
 
-The model ships only if it beats FPL's `ep_next` in a walk-forward backtest. The model-validator agent builds and runs the backtest, not the modeller.
+The model ships only if it beats FPL's `ep_next` in a walk-forward backtest. The backtest lives in `backtest/`, kept apart from model code (section 14, rule 3).
 
 **Walk-forward procedure**
 
@@ -316,7 +316,7 @@ The model ships only if it beats FPL's `ep_next` in a walk-forward backtest. The
 3. Predict xP for g and compare with actual points from `player_gameweek_stats` for g.
 4. Take `ep_next` from the pre-deadline view for g (see "Known limitation (snapshot timing)" below) as the baseline prediction for g.
 
-**Test window:** in two parts. The development window is the full 2025/26 season (confirmed complete: 38 gameweeks, 380 matches); the modeller iterates against it freely. The holdout is 2026/27 to date; it is scored only at phase sign-off, so repeated tweaking can't overfit it. Every look at the holdout is logged in docs/decisions.md. Report GW1–5 of each season separately, because early-season priors behave differently.
+**Test window:** in two parts. The development window is the full 2025/26 season (confirmed complete: 38 gameweeks, 380 matches); the model is tuned against it freely. The holdout is 2026/27 to date; it is scored only at phase sign-off, so repeated tweaking can't overfit it. Every look at the holdout is logged in docs/decisions.md. Report GW1–5 of each season separately, because early-season priors behave differently.
 
 **Baselines:** `ep_next`, the last-5-gameweek average, and season points per game.
 
@@ -339,7 +339,7 @@ The model ships only if it beats FPL's `ep_next` in a walk-forward backtest. The
 
 **Elo component check (phase 1, starting thresholds)**
 
-The model-validator judges the Elo component on its own walk-forward test over 2025/26 and 2026/27 to date. Each prediction uses only results from before that fixture.
+The Elo component is judged on its own walk-forward test over 2025/26 and 2026/27 to date. Each prediction uses only results from before that fixture.
 
 | Check | Pass mark |
 | --- | --- |
@@ -360,8 +360,8 @@ How the check is run (decided 2026-11-13):
 - **The refit check** (decided 2026-11-16): the leakage checklist's refit item counts towards the verdict. Between consecutive as-of reads of `elo_goals`, the fitted coefficients must change when the fitting pool (the no-skill baseline's pool above) changed (in practice, it gained a finished result), and must not change when the pool is identical, as after a wholly postponed gameweek. "Change" means by more than `refit_tolerance` in `backtest/config.yaml`. A NaN or infinite coefficient difference counts as a fail. The `elo_ratings` reads must hold no rows after their as-of.
 - **Why the two-standard-error floor** (decided 2026-11-14, from the re-check on): in a bin of about 100 team-fixtures, sampling noise alone is larger than ±0.1 goals, so a perfectly calibrated model failed the original goals rule 57% of the time and the clean-sheet rule 22%. The first check (2026-11-13) fails under both rules.
 
-- **A fail** returns the Elo component to the modeller with the findings. A second fail is Josh's cue for a separate Elo agent.
-- **Where upstream Elo is not a before-match rating or is missing** (2025/26 GW27–32, 2025/26 GW34 onwards and all of 2026/27), Josh compares our ratings with an outside Elo source: beyondELO's per-match before-match ratings (beyondelo.com, through its API; CC BY 4.0, credit "beyondELO (https://beyondelo.com)"; decided 2026-11-13). Its scale differs from ClubElo's and it doesn't rate the Championship, so it is a check, not a seed. Predictive log-loss decides it and ranking agreement is a diagnostic, not raw rating levels. The model-validator computes both in `backtest/beyondelo_check.py`. The measures, windows, verdict rule and holdout rules are defined in `CONTEXT.md` (**Outside-source Elo check**, **Predictive log-loss**, **Ranking agreement**, **Poor Elo rating**, **Holdout look**), and the 2026/27 part is the third holdout look (decided 2026-11-17). His verdict gates the phase 2 Dixon-Coles work.
+- **A fail** sends the Elo component back for rework, with the findings.
+- **Where upstream Elo is not a before-match rating or is missing** (2025/26 GW27–32, 2025/26 GW34 onwards and all of 2026/27), Josh compares our ratings with an outside Elo source: beyondELO's per-match before-match ratings (beyondelo.com, through its API; CC BY 4.0, credit "beyondELO (https://beyondelo.com)"; decided 2026-11-13). Its scale differs from ClubElo's and it doesn't rate the Championship, so it is a check, not a seed. Predictive log-loss decides it and ranking agreement is a diagnostic, not raw rating levels. `backtest/beyondelo_check.py` computes both. The measures, windows, verdict rule and holdout rules are defined in `CONTEXT.md` (**Outside-source Elo check**, **Predictive log-loss**, **Ranking agreement**, **Poor Elo rating**, **Holdout look**), and the 2026/27 part is the third holdout look (decided 2026-11-17). His verdict gates the phase 2 Dixon-Coles work.
 
 **Leakage checklist**
 
@@ -377,7 +377,7 @@ Known limitation (snapshot timing):
 - Upstream keeps rewriting a gameweek folder until the next gameweek becomes current. A `GW{g−1}` snapshot can therefore land up to about 7 hours after the g deadline; this happened in 4 of the first 10 gameweeks of 2026/27.
 - 2025/26's snapshot files were rewritten after their deadlines. GW1's was rewritten on 2025-12-13 with the GW15 snapshot's state, so its `ep_next` is for GW16. GW2–10's were rewritten on 2025-11-19, which set most available players' chance of playing to 0. Upstream's git history keeps a version of each from before its deadline (checked 2026-11-24).
 - Price, status, news and `ep_next` in a snapshot may include news from after the deadline. Match data can't leak, because each folder holds only its own gameweek.
-- The validator checks whether a post-deadline `ep_next` refers to g or g+1, and reports pre- and post-deadline snapshots separately.
+- The backtest checks whether a post-deadline `ep_next` refers to g or g+1, and reports pre- and post-deadline snapshots separately.
 - **The backtest avoids this** (decided 2026-11-18 for the holdout, and extended to 2025/26 on 2026-11-24). For each gameweek g of both seasons, each player's whole record (club, position, status, chance of playing, news, price, ownership, set-piece orders and `ep_next`) comes from the **pre-deadline view**: upstream's master `players.csv` and each player's newest `playerstats.csv` row at its last commit before the g deadline, as a live run would have seen them. The model and the `ep_next` baseline both use it. It covers GW2–38; GW1 stays unpredictable (decided 2026-11-25; the rules are in `docs/data_contract.md`, "Point-in-time loader").
 - **The snapshot-timing audit** (`backtest/snapshot_timing.py`) reads upstream's git history outside `load_as_of`. It is a check, never a model input, like the outside-source Elo check's reader (decided 2026-11-24).
 
@@ -553,7 +553,7 @@ GitHub cron runs in UTC and so does the upstream schedule, so no summer-time adj
 
 ## Repo structure
 
-One repo holds the pipeline, the published outputs, the workbook and the agents.
+One repo holds the pipeline, the published outputs and the workbook.
 
 ```
 fpl-xp-model/
@@ -561,7 +561,7 @@ fpl-xp-model/
 │   ├── update.yml          # three-hourly pipeline
 │   ├── backtest.yml        # weekly backtest
 │   └── ci.yml              # tests on push
-├── .claude/agents/         # project agents
+├── .claude/agents-off/     # retired project agents (unused since 2026-12-07)
 ├── CLAUDE.md               # project rules; points to docs/brief.md
 ├── config/
 │   ├── scoring.yaml        # 2026/27 points rules by position, plus squad and transfer rules
@@ -608,9 +608,9 @@ The build runs in six phases, each ending with a review before the next starts. 
 
 0. **Foundations.** Set up the repo, `CLAUDE.md`, this brief and the data contract in `docs/`. Fill `scoring.yaml` from the official rules and explore upstream to answer the verify list in section 15.
    - Done when: the contract doc is complete and every verify item has an answer.
-1. **Data pipeline and thin slice.** The data-engineer builds ingestion, validation, the processed tables and the point-in-time loader. The expected-points-modeller builds the Elo component (ratings and the Elo goals model). Publish `players.csv`, an Elo-based `fixture_difficulty.csv`, `elo_ratings.csv` and `meta.csv`; put `update.yml` live; build the Player Database and Fixture Analysis sheets through Power Query. Plan: `docs/plans/phase-1.md`.
-   - Done when: the workbook refreshes from GitHub on open; processed row counts reconcile with upstream after the documented filters; tests pass; two consecutive scheduled runs succeed, each publishing a new upstream commit; and the model-validator's Elo component check (section 7) passes.
-2. **xP model v1 and backtest.** Build the components in order: minutes, team goals, attack, defence, bonus, then combine them. The validator builds the backtest harness independently, in parallel.
+1. **Data pipeline and thin slice.** Build ingestion, validation, the processed tables and the point-in-time loader, and the Elo component (ratings and the Elo goals model). Publish `players.csv`, an Elo-based `fixture_difficulty.csv`, `elo_ratings.csv` and `meta.csv`; put `update.yml` live; build the Player Database and Fixture Analysis sheets through Power Query. Plan: `docs/plans/phase-1.md`.
+   - Done when: the workbook refreshes from GitHub on open; processed row counts reconcile with upstream after the documented filters; tests pass; two consecutive scheduled runs succeed, each publishing a new upstream commit; and the Elo component check (section 7) passes.
+2. **xP model v1 and backtest.** Build the components in order: minutes, team goals, attack, defence, bonus, then combine them. The backtest harness is built alongside them.
    - Done when: the acceptance gate in section 7 passes and the report is committed.
 3. **Projections and value.** Publish `projections.csv` and `player_summary.csv`, build the Player Projections sheet, and switch Fixture Analysis to the model's goal expectations.
    - Done when: every sheet value reconciles with the CSVs to 0.01.
@@ -619,33 +619,22 @@ The build runs in six phases, each ending with a review before the next starts. 
 5. **Dashboard and polish.** Build the Dashboard and README sheet, then apply formatting and protection.
    - Done when: QA passes and the usability hand test in section 1 passes.
 
-The model-validator reviews phases 2 and 3. Global QA reviews phases 1, 4 and 5. The agent that did the work never signs off its own phase.
+Josh signs off every phase from its report: the backtest report for phases 2 and 3, the acceptance checks for phases 1, 4 and 5. The main session never signs off its own phase.
 
-## Agent roster
+## Working rules
 
-Five project agents do the work, alongside the global QA and Code Review agents. The main session orchestrates, owns this brief and the data contract, and is the only place a contract change is approved.
+The main session does all the work, with no subagents (decided 2026-12-07; this replaces the five-agent roster). It owns this brief, the data contract and `config/scoring.yaml`. Josh signs off each phase.
 
-| Agent | Owns | Reads | Writes | Must not |
-| --- | --- | --- | --- | --- |
-| data-engineer | Ingestion, validation, cleaning, processed tables (passing upstream Elo through), the point-in-time loader, workflows | Upstream data; sections 4, 5, 11 | `ingest.py`, `validate.py`, `clean.py`, `features.py`, `config/pipeline.yaml`, `.github/workflows/`; proposed contract changes | Change model logic; touch the workbook |
-| expected-points-modeller | The Elo component (ratings and Elo goals model); the minutes, team goals, attack, defence and bonus models; xP combination; value metric | Processed tables, `scoring.yaml`; sections 6, 8 | `src/fpl/models/`, `xp.py`, `value.py`, `config/model.yaml` | Write the backtest or judge its own accuracy; touch the workbook |
-| model-validator | Backtest harness, leakage checks, the pass or fail decision | Section 7; model code and outputs (read-only) | `backtest/`, reports | Edit model code |
-| optimiser | Squad optimisation, transfer logic, the budget-range solves | `projections.csv`; section 9 | `optimise.py`, `config/optimiser.yaml` | Change xP values |
-| excel-builder | The workbook, Power Query M code, all sheets | Output CSV schemas; section 10 | `excel/` | Change outputs or Python |
-
-**Working rules**
-
-1. Agents work in phase order. They run in parallel only when their inputs are frozen; for example, excel-builder can build against sample CSVs that follow the contract while the model is in progress.
-2. A contract change is proposed by an agent, approved by the main session, and written into `docs/data_contract.md` (and this brief, if affected) before any code changes.
-3. The validator sees code, outputs and this brief, never the modeller's reasoning. The main session never forwards the expected-points-modeller's report to it.
-4. Only excel-builder writes to the workbook.
-5. Every design decision goes into `docs/decisions.md` with a date and a reason.
-6. A phase is done when its acceptance criteria in section 13 are checked by the validator or QA, not by the agent that did the work.
-7. The main session owns `config/scoring.yaml`, filled from the official 2026/27 rules with the source cited in `docs/decisions.md`. Filling it needs the web, which no agent has.
+1. Work in phase order.
+2. A contract change is written into `docs/data_contract.md` (and this brief, if affected) before any code changes.
+3. The backtest stays honest without a separate validator: harness changes and model changes go in separate commits, and any change to how the harness scores (metrics, evaluation set, the gate) is logged in `docs/decisions.md` before the run that uses it. Holdout figures go to Josh; after a holdout look, nothing it scored changes without his call.
+4. Every design decision goes into `docs/decisions.md` with a date and a reason.
+5. A phase is done when Josh signs off its acceptance criteria in section 13 from its report.
+6. `config/scoring.yaml` is filled from the official 2026/27 rules, with the source cited in `docs/decisions.md`.
 
 ## Open decisions and things to verify
 
-These must be settled in phase 0, before any agent writes code that depends on them.
+These must be settled in phase 0, before any code depends on them.
 
 **Verify** (against upstream data or the official FPL rules)
 
