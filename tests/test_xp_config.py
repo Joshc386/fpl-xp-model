@@ -73,11 +73,18 @@ def test_team_goals_early_reads_are_listed_as_raising_by_design() -> None:
     assert got["2026-2027"] == {0: MissingSeedError, 1: MissingSeedError}
 
 
+def test_attack_raises_at_the_same_reads_as_team_goals_its_input() -> None:
+    exp = expected_skips(S)
+    assert exp["attack"] == exp["attack_xa"] == exp["team_goals"]
+
+
 def test_each_perturbation_case_gets_the_skips_of_its_own_season_and_as_of() -> None:
     exp = expected_skips(S)
-    assert _case_skips(exp, "2025-2026", 1) == {"team_goals": InsufficientSampleError}
+    goals_and_attack = ("team_goals", "attack", "attack_xa")
+    assert _case_skips(exp, "2025-2026", 1) == dict.fromkeys(goals_and_attack,
+                                                             InsufficientSampleError)
     assert _case_skips(exp, "2025-2026", 5) == {}
-    assert _case_skips(exp, "2026-2027", 1) == {"team_goals": MissingSeedError}
+    assert _case_skips(exp, "2026-2027", 1) == dict.fromkeys(goals_and_attack, MissingSeedError)
     with pytest.raises(HarnessError, match="not an exception class"):
         expected_skips({"expected_skips": {"model": {"2025-2026": {
             1: "backtest.xp_metrics:brier"}}}})

@@ -177,16 +177,21 @@ xp_backtest:
               edges: cs_edges}
     attack: {callable: "fpl.models.attack:attack", column: xg, kind: player, outcome: goals,
              edges: xg_edges}
+    attack_xa: {callable: "fpl.models.attack:attack", column: xa, kind: player,
+                outcome: assists, edges: xa_edges}
   # Reads that raise by design, per name (baselines, model or a component): season -> as-of ->
   # "module:ExceptionClass". Any other exception stops the run, and a listed read that doesn't
   # raise is reported. The perturbation cases skip them too. Team goals: no Elo seed at as-of 0
   # (2026/27 0-1), too few finished matches at 2025/26 as-of 1-2 (decided 2026-11-25).
+  # Attack takes team goals as an input, so it raises at the same reads.
   expected_skips:
-    team_goals:
+    team_goals: &team_goals_skips
       "2025-2026": {0: "fpl.models.elo:MissingSeedError",
                     1: "fpl.models.team_goals:InsufficientSampleError",
                     2: "fpl.models.team_goals:InsufficientSampleError"}
       "2026-2027": {0: "fpl.models.elo:MissingSeedError", 1: "fpl.models.elo:MissingSeedError"}
+    attack: *team_goals_skips
+    attack_xa: *team_goals_skips
 
   baselines:
     last_n: 5                         # club-fixture gameweeks in the last-5 average
@@ -212,6 +217,7 @@ xp_backtest:
     cs_edges: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
     team_goals_edges: [0, 0.75, 1.25, 1.75]
     xg_edges: [0, 0.05, 0.15, 0.3, 0.5]
+    xa_edges: [0, 0.05, 0.1, 0.2, 0.3]
     europe_tournaments: [champions-league, europa-league, conference-league]
 
   # Read timing (brief section 7, "Known limitation (snapshot timing)"): each scored read's

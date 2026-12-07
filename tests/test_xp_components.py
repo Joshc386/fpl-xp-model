@@ -1,6 +1,6 @@
 """Component diagnostics against the hand-off interfaces, on hand-built frames: outcomes for
-p_60, clean sheets, player goals and team goals, the Europe split, the outcome-free minutes
-rows and "not built"."""
+p_60, clean sheets, player goals, FPL assists and team goals, the Europe split, the outcome-free
+minutes rows and "not built"."""
 
 from __future__ import annotations
 
@@ -27,7 +27,11 @@ FINAL = {
         "stats_complete": [True, True, False], "home_goals": [0, 1, 0],
         "away_goals": [2, 0, 0]}),
     "fact_player_match": pd.DataFrame({"player_id": [30, 30, 31], "match_id": ["d1", "d1", "d1"],
-                                       "minutes": [90, 90, 20], "goals": [1, 1, 0]}).iloc[[0, 2]],
+                                       "minutes": [90, 90, 20], "goals": [1, 1, 0],
+                                       "assists": [0, 0, 1]}).iloc[[0, 2]],
+    # FPL's gameweek totals: 30's 5 and 31's 9 span both of club 3's matches.
+    "fact_player_gw": pd.DataFrame({"player_id": [10, 11, 30, 31, 10], "gw": [5, 5, 5, 5, 6],
+                                    "fpl_assists": [1, 0, 5, 9, 7]}),
 }
 SCORED = pd.DataFrame({"player_id": [10, 11, 30, 31], "team_id": [1, 1, 3, 3],
                        "fixtures": [1, 1, 2, 2], "minutes": [90, 30, 150, 20],
@@ -64,6 +68,48 @@ def test_clean_sheet_and_goal_outcomes() -> None:
                         SCORED, FINAL, "xg", "goals", europe=set(), long_minutes=60)
     # d2 isn't complete, so its player goals aren't known: dropped.
     assert goals.set_index("player_id").outcome.to_dict() == {30: 1, 31: 0}
+
+
+def test_assist_outcomes_use_fpl_assists_in_a_single_and_match_assists_in_a_double() -> None:
+    o = out([(10, "m5", 0.2), (11, "m5", 0.1), (30, "d1", 0.1), (31, "d1", 0.3),
+             (30, "d2", 0.1)], "xa")
+    rows = player_rows(o, 5, SCORED, FINAL, "xa", "assists", europe=set(), long_minutes=60)
+    # 10 and 11 from FPL's GW5 count (not 10's GW6 7); in club 3's double, d1's match assists
+    # (not FPL's gameweek totals), and d2 isn't complete, so its assists aren't known: dropped.
+    assert rows.set_index(["player_id", "match_id"]).outcome.to_dict() == {
+        (10, "m5"): 1, (11, "m5"): 0, (30, "d1"): 0, (31, "d1"): 1}
+    # A club's only fixture keeps FPL's count even when the match stats aren't complete.
+    fx = FINAL["fact_fixture"].assign(stats_complete=[False, True, False])
+    rows = player_rows(o, 5, SCORED, FINAL | {"fact_fixture": fx}, "xa", "assists",
+                       europe=set(), long_minutes=60)
+    assert rows.set_index(["player_id", "match_id"]).outcome.to_dict() == {
+        (10, "m5"): 1, (11, "m5"): 0, (30, "d1"): 0, (31, "d1"): 1}
+
+
+def test_the_configured_xa_diagnostic_scores_fpl_assists() -> None:
+    comps = load_settings()["xp_backtest"]["components"]
+    assert comps["attack_xa"] == {"callable": "fpl.models.attack:attack", "column": "xa",
+                                 "kind": "player", "outcome": "assists",
+                                 "edges": "xa_edges"}
+
+
+def test_attack_baselines_are_the_season_rate_times_expected_minutes() -> None:
+    from backtest.attack_check import enrich
+
+    rows = pd.DataFrame({"player_id": [30, 31, 32], "match_id": "d1", "gw": 5})
+    frame = pd.DataFrame({"player_id": [30, 31, 32], "position": ["FWD", "MID", "DEF"]})
+    dim = pd.DataFrame({"player_id": [30, 31, 32], "team_id": 3,
+                        "pen_order": pd.array([2, 3, None], dtype="Int64")})
+    mins = rows.assign(exp_minutes=[90.0, 45.0, 90.0])
+    # 30: 0.9 xG in 180 minutes (0.45 per 90); 31: 1 FPL goal in 90; 32: no minutes yet.
+    std = pd.DataFrame({"m_xg": [0.9, 0.0], "m_minutes": [180.0, 90.0],
+                        "g_fpl_goals": [0.0, 1.0], "g_minutes": [180.0, 90.0]},
+                       index=pd.Index([30, 31], name="player_id"))
+    got = enrich(rows, "goals", frame, {"dim_player": dim}, mins, std).set_index("player_id")
+    assert got["xG per 90"].to_dict() == pytest.approx({30: 0.45, 31: 0.0, 32: 0.0})
+    assert got["goals per 90"].to_dict() == pytest.approx({30: 0.0, 31: 0.5, 32: 0.0})
+    # FPL doesn't renumber pen_order: 30 is club 3's highest-listed taker.
+    assert got.pens.to_dict() == {30: "top listed", 31: "other listed", 32: "not listed"}
 
 
 def test_team_goal_outcomes_are_the_clubs_goals_in_the_fixture() -> None:

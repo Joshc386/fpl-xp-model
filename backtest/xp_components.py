@@ -2,8 +2,8 @@
 
 Each component is called like the live pipeline calls it, through its hand-off function
 `(season, as_of_gw, mode)`, at as-of g-1, and its rows for gameweek g are scored against what
-happened. Player components (minutes `p_60`, defence `p_cs`, attack `xg`) are scored on the
-evaluation set's players; team goals (`lambda_for`) on every club fixture of g.
+happened. Player components (minutes `p_60`, defence `p_cs`, attack `xg` and `xa`) are scored
+on the evaluation set's players; team goals (`lambda_for`) on every club fixture of g.
 
 Outcomes per player per fixture, from the season's final read:
 
@@ -14,6 +14,11 @@ Outcomes per player per fixture, from the season's final read:
 * `cs`: a clean sheet. Single fixture: 60+ FPL minutes and 0 FPL goals conceded on the
   pitch. In a double: 60+ match minutes and the club conceding 0 in the match.
 * `goals`: the player's goals in the match, from complete matches only (others dropped).
+* `assists`: the player's FPL assists in the match. A club's only fixture of the gameweek uses
+  FPL's own count (`fact_player_gw.fpl_assists`), whatever the match's stats; a fixture in a
+  double uses that match's `fact_player_match.assists` (FPL gives only the gameweek total;
+  the two agree in 2025/26, docs/data_contract.md), 0 with no row, and is dropped when the
+  match isn't complete (its assists aren't known), as for goals.
 """
 
 from __future__ import annotations
@@ -80,7 +85,7 @@ def player_rows(out: pd.DataFrame, gw: int, scored: pd.DataFrame, final: dict, c
         scored[["player_id", "team_id", "fixtures", "minutes", "goals_conceded", "p60_base",
                 "started"]],
         on="player_id", how="inner")
-    pm = final["fact_player_match"][["player_id", "match_id", "minutes", "goals"]]
+    pm = final["fact_player_match"][["player_id", "match_id", "minutes", "goals", "assists"]]
     rows = rows.merge(pm.rename(columns={"minutes": "match_minutes"}),
                       on=["player_id", "match_id"], how="left")
     single = rows.fixtures == 1
@@ -91,10 +96,17 @@ def player_rows(out: pd.DataFrame, gw: int, scored: pd.DataFrame, final: dict, c
         ga = rows.merge(_goals_against(final["fact_fixture"]), on=["team_id", "match_id"],
                         how="left").ga
         y = (mins >= long_minutes) & np.where(single, rows.goals_conceded == 0, ga.to_numpy() == 0)
-    else:
+    elif outcome == "goals":
         complete = set(final["fact_fixture"].match_id[final["fact_fixture"].stats_complete])
         rows = rows[rows.match_id.isin(complete)]
         y = rows.goals.fillna(0)
+    else:
+        gw_rows = final["fact_player_gw"]
+        fpl = rows.player_id.map(gw_rows[gw_rows.gw == gw].set_index("player_id").fpl_assists)
+        y = np.where(single, fpl.fillna(0), rows.assists.fillna(0))
+        complete = set(final["fact_fixture"].match_id[final["fact_fixture"].stats_complete])
+        keep = (single | rows.match_id.isin(complete)).to_numpy()
+        rows, y = rows[keep], y[keep]
     rows = rows.assign(outcome=np.asarray(y, dtype="int64"), europe=rows.team_id.isin(europe))
     return rows[["player_id", "match_id", "gw", "team_id", "pred", "outcome", "p60_base",
                  "europe", "started"]].reset_index(drop=True)

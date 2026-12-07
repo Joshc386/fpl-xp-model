@@ -17,7 +17,7 @@ from fpl.ingest import ROOT
 
 ModelFn = Callable[[str, int, str], pd.DataFrame]
 
-OUTCOMES = {"player": {"p60", "cs", "goals"}, "team": {"goals_for"}}
+OUTCOMES = {"player": {"p60", "cs", "goals", "assists"}, "team": {"goals_for"}}
 HOLDOUT_WAITS = (
     "--holdout is refused for now: it waits for a loader accessor for the pre-deadline view's "
     "checkout_ends_early flags. Once that exists, the flagged target gameweeks will be left "
