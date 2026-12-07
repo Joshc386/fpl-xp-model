@@ -3851,3 +3851,10 @@ The main session checked each question against upstream's git history first. Jos
 - **Rescaling:** a club-fixture whose Σ share × m/90 is 0 hands its λ^np to no one.
 - **Penalty duty (Josh, brief 6.3 updated):** one chain over every listed taker, P = p × Π(1 − p) over the takers above him. Why: FPL doesn't renumber `pen_order`, and 182 of 700 club-fixtures in the 2025/26 as-of 3-37 next-gameweek reads have no squad player at order 1; none had no taker. Rejected: min(p₂, 1 − p₁), which breaks below second place and overstates a second taker when both rotate.
 - **Totals (2025/26 as-of 3-37, next gameweek only; not a verdict):** Σ `xg` 909.4 against 929 FPL goals (−2.1%); Σ `xa` 840.2 against 870 FPL assists (−3.4%). Part of the gap is players no longer in `dim_player`. For the validator's diagnostics alongside team goals.
+
+### 2026-12-07: main - task 7c split; 2024/25 before the blend (Josh)
+- **Why:** the blend's k can't be tuned honestly before 2024/25 loads. 2026/27 is the holdout, and 2025/26 reads need 2024/25 as last season. Built now, the blend would run only on the holdout, with a guessed k. That cuts against plan point 3. Minutes' blend has waited on task 2 since 2026-11-23.
+- **Josh took the main session's three recommendations:**
+  1. **7c becomes `fpl.models.attack_tune` only:** a logs-only command that reproduces the `attack.prior_minutes` rule written in `config/model.yaml`, on 2025/26 only.
+  2. **Task 2 (2024/25) runs next,** then one modeller task adds the early-season blend to minutes and attack together, with k tuned on 2025/26's early gameweeks. Defence (task 8) follows.
+  3. **A fresh model-validator runs the attack diagnostics now**, on 2025/26 only, against `a04d2c3`.
