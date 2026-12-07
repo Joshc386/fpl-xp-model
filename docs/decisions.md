@@ -3858,3 +3858,9 @@ The main session checked each question against upstream's git history first. Jos
   1. **7c becomes `fpl.models.attack_tune` only:** a logs-only command that reproduces the `attack.prior_minutes` rule written in `config/model.yaml`, on 2025/26 only.
   2. **Task 2 (2024/25) runs next,** then one modeller task adds the early-season blend to minutes and attack together, with k tuned on 2025/26's early gameweeks. Defence (task 8) follows.
   3. **A fresh model-validator runs the attack diagnostics now**, on 2025/26 only, against `a04d2c3`.
+
+### 2026-12-07: model - attack prior-strength tuner (task 7c)
+- **Built:** `python -m fpl.models.attack_tune` (`src/fpl/models/attack_tune.py`), logs only. It runs the rule written above `attack.prior_minutes` in config/model.yaml: every 2025/26 backtest read as of 1-37 gives each `dim_player` player his shrunk shares (`player_match_history` + `shrunk_shares`, the core of `shares_from_tables`) at each grid k; prediction = share × his realised team npxG (xA) on the pitch over the next `max_horizon` gameweeks (capped at GW38), target = his realised own npxG (xA); per k, npxG and xA squared errors each over their own minimum, summed.
+- **Config:** `attack_tune.season: "2025-2026"`, `attack_tune.as_of_gameweeks: [1, 37]`, `attack_tune.prior_minutes_grid` (the 14 values). The horizon is the existing `max_horizon`.
+- **Choices the rule left open:** realised values come from one read as of the last gameweek any window reaches (38); a player who plays in a window but is missing from that read's `dim_player` has no share and is left out (counted in the log). Guards refuse the newest or current season (the holdout), as-of gameweeks outside 1..37, and a negative or duplicate grid value, before any read.
+- **Result:** reproduces k = 900 (config matches); run the command for the curve (it is logs only). Runtime about 40 s.

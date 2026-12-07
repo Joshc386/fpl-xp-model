@@ -41,7 +41,7 @@ Run Python tools as `.venv/Scripts/python`. Setup: `python -m venv .venv`, then 
 * `-m fpl.pre_deadline [--checkout DIR] [--out-dir DIR]`: build the pre-deadline `dim_player` view (~30 s, needs a full upstream clone). Backtest reads of as-of 1-37 refuse without a current one, so re-run after every upstream pull. Never run by `run_pipeline` or `update.yml`.
 * `-m fpl.publish_decision [--checkout DIR] [--meta FILE]`: prints `publish=true|false` by comparing the checkout commit with `upstream_commit` in `outputs/meta.csv`. Used by `update.yml`.
 * `-m fpl.export --out-dir <dir> [--run-utc ISO]`: write the phase 1 outputs after checks pass (~5 s). Never point at `outputs/` by hand.
-* `-m fpl.models.elo_tune` and `-m fpl.models.goals_tune`: re-tune Elo settings and the goals-model prior sd on 2025/26 (logs only; ~20 s and ~1 min).
+* `-m fpl.models.elo_tune`, `-m fpl.models.goals_tune` and `-m fpl.models.attack_tune`: re-tune Elo settings, the goals-model prior sd and the attack prior strength k on 2025/26 (logs only; ~20 s, ~1 min and ~40 s).
 * `-m fpl.beyondelo`: one-off pull of beyondELO club ratings into `data/external/beyondelo/`. Key from env var `BEYONDELO_API_KEY`, never on the command line. Max 20 requests a run (100/day quota); cached responses are never re-requested.
 * `-m backtest.elo_check`: the validator's Elo check; new dated report in `backtest/reports/` (~5 min). **HOLDOUT** (reads 2026/27).
 * `-m backtest.beyondelo_check`: our Elo vs beyondELO by log-loss; new `backtest/reports/{date}-beyondelo.md`. **HOLDOUT** for its 2026/27 window.
