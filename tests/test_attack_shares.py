@@ -30,7 +30,7 @@ from shot_tables import frame
 
 PREM = "prem"
 PEN = 0.7884
-SETTINGS = AttackSettings(penalty_xg=PEN, prior_minutes=90.0)
+SETTINGS = AttackSettings(penalty_xg=PEN, prior_minutes=90.0, assists_prior_xa=50.0)
 
 
 def shot(mid: str, idx: int, team: int, player: int | None, clock: float, xg: float,

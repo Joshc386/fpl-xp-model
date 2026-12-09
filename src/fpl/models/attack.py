@@ -29,13 +29,16 @@ Part 2 (task 7b), `attack`: the hand-off. For each `player_minutes` row (m = `ex
     first-choice taker the next one up takes his own p; with no taker at all the penalties go
     to no one.
   - xa (expected FPL assists) = xA share x m / 90 (rescaled) x λ^np x (league xA / league
-    npxG) x assists ratio.
+    npxG) x his position's assists ratio.
   - xp_goals = xg x the position's goal points, xp_assists = xa x its assist points.
 League rates (`league_rates`), point in time: the own-goal rate (FPL own goals / goals) and
 xA / npxG over the team goals pool's seasons; the assists ratio (Σ `fpl_assists` / Σ xA) over
 every season of the run from `attack.assist_rules_from`. Each counts the Premier League
 gameweeks up to the read's `as_of_gw` whose fixtures are all finished (own-goal rate) or all
 complete (the xA rates), so FPL's gameweek counts and the matches cover the same games.
+The assists ratio per position (`assists_by_position`) uses the same reads and gameweeks:
+(its players' FPL assists + k x the league ratio) / (their xA + k), k = `attack.assists_prior_xa`,
+positions from each read's `dim_player` (a player missing there counts in the league ratio only).
 """
 
 from __future__ import annotations
@@ -84,12 +87,14 @@ class AttackSettings:
 
     penalty_xg: float
     prior_minutes: float
+    assists_prior_xa: float
 
     @classmethod
     def from_config(cls, cfg: dict) -> AttackSettings:
         """The settings in `cfg["attack"]` (the parsed config/model.yaml)."""
         a = cfg["attack"]
-        return cls(float(a["penalty_xg"]), float(a["prior_minutes"]))
+        return cls(float(a["penalty_xg"]), float(a["prior_minutes"]),
+                   float(a["assists_prior_xa"]))
 
 
 def _ratio(num: pd.Series | np.ndarray, den: pd.Series | np.ndarray,
@@ -235,6 +240,26 @@ def league_rates(history: Sequence[SeasonRead], pool_seasons: int, rules_from: s
                          for n, d in [(own_goals, goals), (xa, npxg), (fpl_assists, rules_xa)]))
 
 
+def assists_by_position(history: Sequence[SeasonRead], rules_from: str, prem_tag: str,
+                        league_ratio: float, prior_xa: float,
+                        positions: Sequence[str]) -> pd.Series:
+    """Each position's assists ratio, (A + prior_xa x league_ratio) / (X + prior_xa), over
+    the reads of season `rules_from` onwards (module docstring); `league_ratio` where the
+    denominator is 0. Indexed by `positions`."""
+    fpl_assists = xa = pd.Series(0.0, index=list(positions))
+    for read in (r for r in history if r.season >= rules_from):
+        complete = _complete_gameweeks(read, prem_tag, "stats_complete")
+        pg, pm = read.tables["fact_player_gw"], read.tables["fact_player_match"]
+        pos = read.tables["dim_player"].set_index("player_id").position
+        a, x = pg[pg.gw.isin(complete.gw)], pm[pm.match_id.isin(complete.match_id)]
+        fpl_assists = fpl_assists.add(a.fpl_assists.groupby(a.player_id.map(pos)).sum(),
+                                      fill_value=0.0)
+        xa = xa.add(x.xa.groupby(x.player_id.map(pos)).sum(), fill_value=0.0)
+    fpl_assists, xa = fpl_assists.reindex(list(positions)), xa.reindex(list(positions))
+    ratio = _ratio(fpl_assists + prior_xa * league_ratio, xa + prior_xa, league_ratio)
+    return pd.Series(ratio, index=xa.index, name="assists_ratio")
+
+
 def penalty_probability(rows: pd.DataFrame) -> np.ndarray:
     """Each row's chance of being his club's penalty taker in the fixture (module docstring).
 
@@ -254,14 +279,14 @@ def penalty_probability(rows: pd.DataFrame) -> np.ndarray:
 
 
 def fixture_returns(minutes: pd.DataFrame, team_goals: pd.DataFrame, players: pd.DataFrame,
-                    rates: LeagueRates, scoring: dict) -> pd.DataFrame:
+                    rates: LeagueRates, assists_ratio: pd.Series, scoring: dict) -> pd.DataFrame:
     """The attack hand-off for each `minutes` row, in its order (module docstring).
 
     `minutes`: `player_id`, `team_id`, `match_id`, `gw`, `exp_minutes`. `team_goals`:
     `team_id`, `match_id`, `lambda_for`, `lambda_pen`. `players`: one row per player with
-    `position`, `npxg_share`, `xa_share` and `pen_order`. `scoring`: config/scoring.yaml.
-    Raises `AttackError` if a row has no team goals row, player or position points, or a
-    rate is undefined.
+    `position`, `npxg_share`, `xa_share` and `pen_order`. `assists_ratio`: position -> ratio
+    (`assists_by_position`). `scoring`: config/scoring.yaml. Raises `AttackError` if a row has
+    no team goals row, player, position points or assists ratio, or a rate is undefined.
     """
     keys = ["player_id", "team_id", "match_id", "gw"]
     if minutes.empty:
@@ -282,6 +307,9 @@ def fixture_returns(minutes: pd.DataFrame, team_goals: pd.DataFrame, players: pd
         raise AttackError("a minutes row's player is missing or has no position points")
     if df[["npxg_share", "xa_share"]].isna().any(axis=None):
         raise AttackError("a minutes row's player has no shares")
+    ratio = df.position.map(assists_ratio)
+    if ratio.isna().any():
+        raise AttackError("a minutes row's position has no assists ratio")
 
     lam_np = (df.lambda_for - df.lambda_pen) * (1.0 - rates.own_goal_rate)
     played = df.exp_minutes / 90.0
@@ -292,7 +320,7 @@ def fixture_returns(minutes: pd.DataFrame, team_goals: pd.DataFrame, players: pd
         return _ratio(part, part.groupby(club).transform("sum"), 0.0)
 
     xg = lam_np * rescaled(df.npxg_share) + df.lambda_pen * penalty_probability(df)
-    xa = lam_np * rates.xa_per_npxg * rates.assists_ratio * rescaled(df.xa_share)
+    xa = lam_np * rates.xa_per_npxg * ratio * rescaled(df.xa_share)
     return df[keys].assign(xg=xg, xa=xa, xp_goals=xg * goal_pts,
                            xp_assists=xa * assist_pts)[FIXTURE_COLUMNS]
 
@@ -307,9 +335,12 @@ def attack_from_history(history: Sequence[SeasonRead], minutes: pd.DataFrame,
     players = shares.merge(current.tables["dim_player"][["player_id", "pen_order"]],
                            on="player_id", how="left")
     rates = league_rates(history, pool_seasons, rules_from, prem_tag)
-    log.info("attack rates as-of %d: own-goal rate %.4f, xA/npxG %.4f, assists ratio %.4f",
-             current.as_of_gw, *rates)
-    return fixture_returns(minutes, team_goals, players, rates, scoring)
+    by_pos = assists_by_position(history, rules_from, prem_tag, rates.assists_ratio,
+                                 settings.assists_prior_xa, list(scoring["assist"]))
+    log.info("attack rates as-of %d: own-goal rate %.4f, xA/npxG %.4f, assists ratio %.4f "
+             "(%s)", current.as_of_gw, *rates,
+             ", ".join(f"{k} {v:.4f}" for k, v in by_pos.items()))
+    return fixture_returns(minutes, team_goals, players, rates, by_pos, scoring)
 
 
 def attack(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:

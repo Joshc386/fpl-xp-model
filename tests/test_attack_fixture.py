@@ -14,6 +14,7 @@ from fpl.models.attack import (
     FIXTURE_COLUMNS,
     AttackError,
     LeagueRates,
+    assists_by_position,
     fixture_returns,
     league_rates,
     penalty_probability,
@@ -120,6 +121,67 @@ def test_no_matches_under_the_current_rules_gives_no_ratio() -> None:
     assert pd.isna(rates.assists_ratio)
 
 
+# --- assists ratio per position -----------------------------------------------------------
+
+POSITIONS = ["GKP", "DEF", "MID", "FWD"]
+
+
+def player_read(season: str, as_of: int, fixtures: list[dict], player_gw: list[tuple],
+                player_match: list[tuple], positions: dict[int, str]) -> SeasonRead:
+    """`player_gw`: (player_id, gw, fpl_assists); `player_match`: (player_id, match_id, xa);
+    `positions`: the read's `dim_player`."""
+    pg = pd.DataFrame(player_gw, columns=["player_id", "gw", "fpl_assists"]).assign(own_goals=0)
+    return SeasonRead(season, as_of, {
+        "fact_fixture": pd.DataFrame(fixtures),
+        "fact_player_gw": pg,
+        "fact_player_match": pd.DataFrame(player_match, columns=["player_id", "match_id", "xa"]),
+        "dim_player": pd.DataFrame({"player_id": list(positions),
+                                    "position": list(positions.values())}),
+    })
+
+
+# 2025/26 read at as-of 2. Player 1 FWD, 2 MID, 3 DEF; 9 is not in the read's dim_player.
+# GW1: 1 has xA 0.5 and 2 FPL assists, 2 has 1.0 and 1, 9 has 0.5 and 1. GW2: 1 has 0.5 and 1,
+# 3 has 0.5 and 0; a cup match adds xA for 2 that never counts. GW3 is after the read.
+# By position: FWD 3 / 1.0, MID 1 / 1.0, DEF 0 / 0.5; league (9 included) 5 / 3.0.
+POS_READ = player_read(
+    "2025-2026", 2, NEW_FIXTURES,
+    [(1, 1, 2), (2, 1, 1), (9, 1, 1), (1, 2, 1), (3, 2, 0), (1, 3, 9)],
+    [(1, "n1", 0.5), (2, "n1", 1.0), (9, "n1", 0.5), (1, "n2", 0.5), (3, "n2", 0.5),
+     (2, "c1", 3.0), (1, "n3", 5.0)],
+    {1: "FWD", 2: "MID", 3: "DEF"})
+
+
+def test_position_ratio_shrinks_each_position_toward_the_league_ratio() -> None:
+    league = league_rates([POS_READ], pool_seasons=1, rules_from="2025-2026",
+                          prem_tag=PREM).assists_ratio
+    assert league == pytest.approx(5 / 3)          # the player outside dim_player counts here
+    got = assists_by_position([POS_READ], "2025-2026", PREM, league, prior_xa=1.0,
+                              positions=POSITIONS)
+    # (A + k x R) / (X + k) with k = 1; a position with no xA takes R.
+    assert got.to_dict() == pytest.approx({"GKP": 5 / 3, "DEF": (5 / 3) / 1.5,
+                                           "MID": (1 + 5 / 3) / 2, "FWD": (3 + 5 / 3) / 2})
+
+
+def test_with_no_prior_a_position_takes_its_own_ratio_or_the_league_ratio_if_empty() -> None:
+    got = assists_by_position([POS_READ], "2025-2026", PREM, 5 / 3, prior_xa=0.0,
+                              positions=POSITIONS)
+    assert got.to_dict() == pytest.approx({"GKP": 5 / 3, "DEF": 0.0, "MID": 1.0, "FWD": 3.0})
+
+
+def test_position_ratio_pools_rules_seasons_with_each_reads_own_positions() -> None:
+    # A pre-rules season never counts. 2026/27 adds a read in which player 1 is a midfielder:
+    # his 2025/26 numbers stay with FWD, his 2026/27 GW1 (xA 1.0, 2 FPL assists) go to MID.
+    old = player_read("2024-2025", 1, [fx("o1", 1, (1, 0), (1.0, 0.0))], [(1, 1, 50)],
+                      [(1, "o1", 1.0)], {1: "FWD"})
+    new = player_read("2026-2027", 1, [fx("m1", 1, (1, 0), (1.0, 0.0))], [(1, 1, 2)],
+                      [(1, "m1", 1.0)], {1: "MID"})
+    got = assists_by_position([old, POS_READ, new], "2025-2026", PREM, 7 / 4, prior_xa=0.0,
+                              positions=POSITIONS)
+    assert got.to_dict() == pytest.approx({"GKP": 7 / 4, "DEF": 0.0, "MID": (1 + 2) / 2,
+                                           "FWD": 3.0})
+
+
 # --- penalty duty -------------------------------------------------------------------------
 
 def test_penalty_chain_first_second_and_a_missing_first() -> None:
@@ -154,6 +216,7 @@ def test_penalty_chain_runs_per_fixture_in_a_double() -> None:
 # --- fixture returns ----------------------------------------------------------------------
 
 RATES = LeagueRates(own_goal_rate=0.05, xa_per_npxg=0.7, assists_ratio=1.4)
+ASSISTS = pd.Series({"GKP": 1.5, "DEF": 1.2, "MID": 1.3, "FWD": 2.0})
 # Club 1: GW2 match "f1"; GW3 a double, "f2" and "f3". Club 2: GW2 match "f1" too, but all its
 # players are out (Σ share x minutes / 90 = 0). Club 3: a blank GW2 and GW3, a GW4 fixture "f4".
 TEAM_GOALS = pd.DataFrame({
@@ -187,7 +250,7 @@ MINUTES = minutes_rows([
 
 @pytest.fixture(scope="module")
 def out() -> pd.DataFrame:
-    return fixture_returns(MINUTES, TEAM_GOALS, PLAYERS, RATES, SCORING)
+    return fixture_returns(MINUTES, TEAM_GOALS, PLAYERS, RATES, ASSISTS, SCORING)
 
 
 def row(out: pd.DataFrame, player: int, match: str) -> pd.Series:
@@ -206,10 +269,11 @@ def test_expected_goals_and_assists_by_hand(out: pd.DataFrame) -> None:
     lam_np = (1.6 - 0.2) * (1 - 0.05)                       # 1.33
     s_np = 0.4 * 0.8 + 0.3 * 0.5 + 0.1 * 1.0                # 0.57
     s_xa = 0.2 * 0.8 + 0.4 * 0.5 + 0.1 * 1.0                # 0.46
-    club_xa = lam_np * 0.7 * 1.4                            # 1.3034
-    want = {11: (lam_np * 0.32 / s_np + 0.2 * 0.8, club_xa * 0.16 / s_xa, 4),
-            12: (lam_np * 0.15 / s_np + 0.2 * 0.5 * 0.2, club_xa * 0.20 / s_xa, 5),
-            13: (lam_np * 0.10 / s_np, club_xa * 0.10 / s_xa, 6)}
+    club_xa = lam_np * 0.7                                  # before the assists ratio
+    # Each player's xA times his position's assists ratio: FWD 2.0, MID 1.3, DEF 1.2.
+    want = {11: (lam_np * 0.32 / s_np + 0.2 * 0.8, club_xa * 0.16 / s_xa * 2.0, 4),
+            12: (lam_np * 0.15 / s_np + 0.2 * 0.5 * 0.2, club_xa * 0.20 / s_xa * 1.3, 5),
+            13: (lam_np * 0.10 / s_np, club_xa * 0.10 / s_xa * 1.2, 6)}
     for player, (xg, xa, goal_pts) in want.items():
         r = row(out, player, "f1")
         assert r.xg == pytest.approx(xg)
@@ -223,7 +287,8 @@ def test_open_play_adds_up_to_lambda_np_and_penalties_to_at_most_lambda_pen(
     club = out[(out.team_id == 1) & (out.match_id == "f1")]
     pens = 0.2 * (0.8 + 0.1)
     assert club.xg.sum() == pytest.approx((1.6 - 0.2) * 0.95 + pens)
-    assert club.xa.sum() == pytest.approx((1.6 - 0.2) * 0.95 * 0.7 * 1.4)
+    assert club.xa.sum() == pytest.approx(
+        (1.6 - 0.2) * 0.95 * 0.7 * (0.16 * 2.0 + 0.20 * 1.3 + 0.10 * 1.2) / 0.46)
 
 
 def test_a_club_fixture_with_no_expected_minutes_gets_nothing(out: pd.DataFrame) -> None:
@@ -254,23 +319,28 @@ def test_a_lone_player_takes_the_whole_club_expectation(out: pd.DataFrame) -> No
 def test_a_minutes_row_with_no_team_goals_row_raises() -> None:
     with pytest.raises(AttackError, match="team goals"):
         fixture_returns(MINUTES, TEAM_GOALS[TEAM_GOALS.match_id != "f4"], PLAYERS, RATES,
-                        SCORING)
+                        ASSISTS, SCORING)
 
 
 def test_a_player_with_no_shares_raises() -> None:
     gap = PLAYERS.assign(xa_share=PLAYERS.xa_share.where(PLAYERS.player_id != 12))
     with pytest.raises(AttackError, match="no shares"):
-        fixture_returns(MINUTES, TEAM_GOALS, gap, RATES, SCORING)
+        fixture_returns(MINUTES, TEAM_GOALS, gap, RATES, ASSISTS, SCORING)
 
 
 def test_a_missing_rate_raises_when_there_are_rows() -> None:
     with pytest.raises(AttackError, match="assists_ratio"):
         fixture_returns(MINUTES, TEAM_GOALS, PLAYERS, RATES._replace(assists_ratio=float("nan")),
-                        SCORING)
+                        ASSISTS, SCORING)
+
+
+def test_a_position_with_no_assists_ratio_raises() -> None:
+    with pytest.raises(AttackError, match="assists ratio"):
+        fixture_returns(MINUTES, TEAM_GOALS, PLAYERS, RATES, ASSISTS.drop("DEF"), SCORING)
 
 
 def test_no_minutes_rows_need_no_rates() -> None:
     nan = float("nan")
     empty = fixture_returns(MINUTES.iloc[:0], TEAM_GOALS, PLAYERS, LeagueRates(nan, nan, nan),
-                            SCORING)
+                            ASSISTS, SCORING)
     assert list(empty.columns) == FIXTURE_COLUMNS and empty.empty

@@ -116,6 +116,14 @@ attack:
   # (Σ fact_player_gw.fpl_assists / Σ fact_player_match.xa) pools only this season and later:
   # 2025/26 changed the rules and 2026/27 did not (docs/decisions.md, 2026-12-05).
   assist_rules_from: "2025-2026"
+  # k, in xA: a position's assists ratio = (its FPL assists + k x league ratio) / (its xA + k),
+  # over the same reads as the league ratio (brief 6.3). Rule: of the grid 5, 10, 15, 20, 25,
+  # 30, 40, 50, 60, 80, the k with the lowest sum of Poisson log-loss and squared error (each
+  # relative to its own best) when each 2025/26 as-of 1-37 predicts every player's FPL assists
+  # in the next five gameweeks as his position's ratio x his realised xA (one read as of 38,
+  # end-of-season positions). 2025/26 only; 40 and 50 are within 0.002%; every k from 10 up
+  # beats the single league ratio on both (docs/decisions.md, 2026-12-07).
+  assists_prior_xa: 50
 
 # The attack prior-strength tuner (task 7c; models/attack_tune.py, logs only): the rule above
 # attack.prior_minutes, run by `python -m fpl.models.attack_tune`.

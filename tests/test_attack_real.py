@@ -17,6 +17,7 @@ from fpl.models import attack, elo, minutes
 from fpl.models.attack import (
     FIXTURE_COLUMNS,
     OUT_COLUMNS,
+    assists_by_position,
     attack_shares,
     league_rates,
     player_match_history,
@@ -28,6 +29,8 @@ CFG = load_config(ROOT / "config" / "pipeline.yaml")
 PENALTY_XG = float(model_config()["attack"]["penalty_xg"])
 RULES_FROM = str(model_config()["attack"]["assist_rules_from"])
 POOL_SEASONS = int(model_config()["goals_model"]["pool_seasons"])
+PRIOR_XA = float(model_config()["attack"]["assists_prior_xa"])
+POSITIONS = ["GKP", "DEF", "MID", "FWD"]
 pytestmark = pytest.mark.skipif(
     not (upstream_data_dir(CFG) / "2026-2027" / "By Gameweek" / "GW10").exists(),
     reason="no upstream checkout",
@@ -104,7 +107,8 @@ HANDOFF_READS = [("2025-2026", 20, "backtest"), ("2026-2027", 10, "live")]
 
 @pytest.fixture(scope="module")
 def handoff() -> Iterator[dict]:
-    """(player_minutes, team_goals, rates, attack) for each of `HANDOFF_READS`."""
+    """(player_minutes, team_goals, rates, assists ratio per minutes row, attack) for each
+    of `HANDOFF_READS`."""
     cache: dict[tuple[str, int, str], dict] = {}
 
     def load(season: str, as_of: int, mode: str) -> dict:
@@ -118,14 +122,20 @@ def handoff() -> Iterator[dict]:
         out = {}
         for r in HANDOFF_READS:
             history = elo.load_history(*r)
-            rates = league_rates(history, POOL_SEASONS, RULES_FROM, CFG["premier_league_tag"])
-            out[r] = (minutes.player_minutes(*r), team_goals(*r), rates, attack.attack(*r))
+            prem = CFG["premier_league_tag"]
+            rates = league_rates(history, POOL_SEASONS, RULES_FROM, prem)
+            by_pos = assists_by_position(history, RULES_FROM, prem, rates.assists_ratio,
+                                         PRIOR_XA, POSITIONS)
+            mins = minutes.player_minutes(*r)
+            pos = history[-1].tables["dim_player"].set_index("player_id").position
+            ratio = mins.player_id.map(pos).map(by_pos)
+            out[r] = (mins, team_goals(*r), rates, ratio, attack.attack(*r))
         yield out
 
 
 @pytest.mark.parametrize("read", HANDOFF_READS)
 def test_handoff_has_the_player_minutes_rows_and_no_gaps(handoff: dict, read: tuple) -> None:
-    mins, _, _, out = handoff[read]
+    mins, _, _, _, out = handoff[read]
     keys = ["player_id", "team_id", "match_id", "gw"]
     assert list(out.columns) == FIXTURE_COLUMNS
     pd.testing.assert_frame_equal(out[keys], mins[keys])
@@ -135,14 +145,15 @@ def test_handoff_has_the_player_minutes_rows_and_no_gaps(handoff: dict, read: tu
 
 @pytest.mark.parametrize("read", HANDOFF_READS)
 def test_handoff_club_fixtures_add_up_to_the_team_goals(handoff: dict, read: tuple) -> None:
-    _, tg, rates, out = handoff[read]
-    sums = out.groupby(["team_id", "match_id"])[["xg", "xa"]].sum()
+    _, tg, rates, ratio, out = handoff[read]
+    # Σ xa / his position's assists ratio over a club-fixture is the club's expected xA.
+    out = out.assign(xa_raw=out.xa / ratio.to_numpy())
+    sums = out.groupby(["team_id", "match_id"])[["xg", "xa_raw"]].sum()
     tg = tg.set_index(["team_id", "match_id"]).loc[sums.index]
     lam_np = (tg.lambda_for - tg.lambda_pen) * (1 - rates.own_goal_rate)
     pens = sums.xg - lam_np
     assert (pens > -1e-9).all() and (pens <= tg.lambda_pen + 1e-9).all()
-    assert sums.xa.to_numpy() == pytest.approx(
-        (lam_np * rates.xa_per_npxg * rates.assists_ratio).to_numpy())
+    assert sums.xa_raw.to_numpy() == pytest.approx((lam_np * rates.xa_per_npxg).to_numpy())
 
 
 def test_rates_at_the_end_of_2526() -> None:
@@ -152,6 +163,15 @@ def test_rates_at_the_end_of_2526() -> None:
     assert rates.own_goal_rate == pytest.approx(40 / 1045)
     assert rates.assists_ratio == pytest.approx(942 / 680.05, rel=1e-4)
     assert rates.xa_per_npxg == pytest.approx(680.05 / 986.44, rel=1e-4)
+    # By end-of-season position, FPL assists / xA (2026-12-07): GKP 5 / 2.171, DEF 237 / 182.908,
+    # MID 593 / 444.415, FWD 107 / 50.556, each shrunk toward the league ratio by PRIOR_XA.
+    by_pos = assists_by_position(history, RULES_FROM, CFG["premier_league_tag"],
+                                 rates.assists_ratio, PRIOR_XA, POSITIONS)
+    k, lg = PRIOR_XA, rates.assists_ratio
+    assert by_pos.to_dict() == pytest.approx(
+        {p: (a + k * lg) / (x + k) for p, a, x in [("GKP", 5, 2.171), ("DEF", 237, 182.908),
+                                                   ("MID", 593, 444.415), ("FWD", 107, 50.556)]},
+        rel=1e-4)
 
 
 def test_2627_ratio_pools_both_seasons_under_the_current_rules() -> None:

@@ -107,9 +107,9 @@ def test_the_tuners_shares_are_the_models() -> None:
     tables = season_tables(SPLITS["regresses"], 1)
     realised = player_match_history(season_tables(SPLITS["regresses"], 3), 3, PREM, PEN)
     totals = window_totals(realised, tables["fact_fixture"].set_index("match_id").gw, 2, 3)
-    shares = shares_from_tables(tables, 1, AttackSettings(PEN, 900.0), PREM)
+    shares = shares_from_tables(tables, 1, AttackSettings(PEN, 900.0, 50.0), PREM)
     expected = squared_errors(shares, totals)
-    got = read_errors(tables, 1, totals, [900.0], AttackSettings(PEN, 0.0), PREM)
+    got = read_errors(tables, 1, totals, [900.0], AttackSettings(PEN, 0.0, 50.0), PREM)
     assert got.loc[0, ["npxg_sse", "xa_sse", "player_windows"]].tolist() == pytest.approx(
         list(expected))
 
@@ -165,7 +165,7 @@ def test_k_zero_with_a_debutant_gives_finite_errors() -> None:
     totals = pd.DataFrame({"player_id": [11, 12, 13], "npxg": [1.7, 0.3, 0.2],
                            "team_npxg_on": [2.0, 2.0, 1.0], "xa": [0.0] * 3,
                            "team_xa_on": [0.0] * 3})
-    out = read_errors(tables, 1, totals, [0.0], AttackSettings(PEN, 0.0), PREM)
+    out = read_errors(tables, 1, totals, [0.0], AttackSettings(PEN, 0.0, 50.0), PREM)
     # 13 takes the club forward share 0.5: (0.5 x 1.0 - 0.2)^2 = 0.09, plus 0.01 + 0.01.
     assert out.loc[0, "npxg_sse"] == pytest.approx(0.11)
     assert np.isfinite(out[["npxg_sse", "xa_sse"]].to_numpy()).all()
