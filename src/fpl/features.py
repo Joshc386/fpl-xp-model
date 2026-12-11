@@ -1,7 +1,7 @@
 """The point-in-time loader and the generic, model-agnostic features.
 
-Outside the data-engineer's own code, every agent reads data through `load_as_of`. It is
-the main guard against leakage:
+Model and backtest code reads data through `load_as_of` (and a prior season, read only as
+last season, through `load_prior_season`). It is the main guard against leakage:
 
 * **backtest** builds the processed tables from the `GW{as_of_gw}` snapshot and earlier
   folders only. It never opens a master file. Matches in later gameweeks are schedule only.
@@ -15,6 +15,7 @@ the main guard against leakage:
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -37,6 +38,7 @@ from fpl.frames import checked_merge
 from fpl.ingest import ROOT, RawSeason, load_config, read_season, upstream_data_dir
 from fpl.master import read_deadlines, read_master_state
 from fpl.overlay import overlay_current_state
+from fpl.prior_season import PRIOR_TABLES, PriorSeasonError, input_hash
 from fpl.validate import validate_inputs
 from fpl.validate_tables import validate_tables
 from fpl.view_checkout import head_commit, recorded_commit
@@ -241,3 +243,25 @@ def recent_minutes(
         total = rows[rows.recency < n].groupby("player_id")[["minutes", "starts", "fixtures"]].sum()
         parts.append(total.reindex(players, fill_value=0).astype("int64").assign(window=n))
     return pd.concat(parts).reset_index()[["player_id", "window", "minutes", "starts", "fixtures"]]
+
+
+def load_prior_season(season: str, *, cfg: dict | None = None,
+                      root: Path | None = None) -> dict[str, pd.DataFrame]:
+    """The four tables of a prior season (docs/data_contract.md, "Prior seasons").
+
+    Raises `ValueError` for a season not in `prior_seasons`, and `PriorSeasonError` when the
+    build is missing or its input hash differs from the checkout's season files (stale).
+    """
+    root = ROOT if root is None else root
+    cfg = _config(cfg, root)
+    known = [s["id"] for s in cfg.get("prior_seasons") or []]
+    if season not in known:
+        raise ValueError(f"{season!r} is not a prior season; configured: {known}")
+    folder = root / cfg["paths"]["prior_dir"] / season
+    if not (folder / "build.json").exists():
+        raise PriorSeasonError(f"no prior-season build in {folder}: run python -m fpl.prior_season")
+    record = json.loads((folder / "build.json").read_text(encoding="utf-8"))
+    if record.get("inputs_sha256") != input_hash(upstream_data_dir(cfg, root) / season):
+        raise PriorSeasonError(f"the {season} build is stale (upstream's files changed): "
+                               "rebuild with python -m fpl.prior_season")
+    return {name: pd.read_parquet(folder / f"{name}.parquet") for name in PRIOR_TABLES}

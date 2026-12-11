@@ -135,7 +135,7 @@ def add_team_ids(
         home_team_id=beyond["home"].map(ids), away_team_id=beyond["away"].map(ids))
 
 
-def _reconcile(
+def reconcile(
     beyond: pd.DataFrame, ours: pd.DataFrame
 ) -> tuple[pd.DataFrame, dict[tuple[str, str], int], list[str]]:
     """Match our finished matches to beyondELO's played ones; count every other row by reason."""
@@ -212,7 +212,7 @@ def build_season(
     ours["date"] = ours["kickoff_utc"].map(to_date)
     for c in ("home_team_id", "away_team_id"):
         ours[c] = ours[c].astype("int64")
-    matched, counts, problems = _reconcile(beyond, ours)
+    matched, counts, problems = reconcile(beyond, ours)
     recon = pd.DataFrame(
         [(season, s, r, n) for (s, r), n in counts.items()],
         columns=["season", "source", "reason", "matches"])

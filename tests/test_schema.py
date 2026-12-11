@@ -8,15 +8,18 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from fpl.schema import PROCESSED_SCHEMA, check_table_schema, column_names
+from fpl.schema import PRIOR_SCHEMA, PROCESSED_SCHEMA, check_table_schema, column_names
 
 CONTRACT = Path(__file__).resolve().parents[1] / "docs" / "data_contract.md"
 
 
-def contract_columns() -> dict[str, list[str]]:
-    """Parse the processed-table rows of the contract's first table."""
+def contract_columns(section: str = "## Processed tables") -> dict[str, list[str]]:
+    """Parse the table rows under the contract heading `section`, up to the next heading."""
     out: dict[str, list[str]] = {}
-    for line in CONTRACT.read_text(encoding="utf-8").splitlines():
+    lines = CONTRACT.read_text(encoding="utf-8").splitlines()
+    start = lines.index(section) + 1
+    end = next(i for i in range(start, len(lines)) if lines[i].startswith("#"))
+    for line in lines[start:end]:
         m = re.match(r"\| `(dim_\w+|fact_\w+)` \|[^|]*\|(.*)\|\s*$", line)
         if m:
             out[m.group(1)] = re.findall(r"`(\w+)`", m.group(2))
@@ -31,6 +34,11 @@ def test_every_contract_table_is_in_the_code_schema_in_the_same_column_order() -
     }
     for table, cols in expected.items():
         assert column_names(table) == cols, table
+
+
+def test_the_prior_season_tables_match_the_contract() -> None:
+    expected = contract_columns("### Prior seasons")
+    assert expected == {t: [c for c, _, _ in spec] for t, spec in PRIOR_SCHEMA.items()}
 
 
 def test_nullable_columns_are_the_contract_ones_plus_the_proposed_dim_player_ones() -> None:

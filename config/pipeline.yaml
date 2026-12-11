@@ -12,6 +12,9 @@ paths:
   # checkout's git history by `python -m fpl.pre_deadline`. Outside the checkout and outside
   # processed_dir, which run_pipeline rebuilds. Never committed.
   pre_deadline_dir: data/pre_deadline
+  # Prior-season builds ({season}/*.parquet and build.json) by `python -m fpl.prior_season`.
+  # Never committed.
+  prior_dir: data/prior
 
 # One entry per season built. `tackles_column` is the playermatchstats column
 # that holds FPL's tackle measure (docs/data_contract.md, source notes). `spell_source` is where
@@ -30,6 +33,20 @@ seasons:
 
 # The season the published outputs describe (players.csv, fixture_difficulty.csv, meta.csv).
 current_season: 2026-2027
+
+# Seasons read only as a later season's last season, for player priors (docs/data_contract.md,
+# "Prior seasons"; decided 2026-12-07). Built by `python -m fpl.prior_season`; kept out of
+# `seasons`, so Elo, team goals, the league rates and update.yml never see them.
+prior_seasons:
+  - id: 2024-2025
+    tackles_column: tackles
+
+# The prior-season build's checks 2 and 3 (docs/data_contract.md, "Prior seasons"); values
+# set from the first build (docs/decisions.md, 2026-12-07).
+prior_checks:
+  team_xg_tolerance: 0.75
+  fpl_player_tolerance: 1.0
+  fpl_total_tolerance: 0.01
 
 # Upstream's tournament tag for the Premier League.
 premier_league_tag: prem
@@ -53,6 +70,36 @@ score_corrections:
     source: >-
       beyondELO (https://beyondelo.com) and upstream's own player stats both give 1-2;
       upstream matches.csv says 0-1; decided 2026-11-17
+  - match_id: 24-25-prem-newcastle-united-vs-manchester-united
+    season: 2024-2025
+    upstream: [1, 1]
+    corrected: [4, 1]
+    source: >-
+      beyondELO (https://beyondelo.com) gives 4-1; upstream's own player goals give 4-1; upstream matches.csv holds a mid-match snapshot (Sunday 15:30 UTC kickoff); decided 2026-12-07
+  - match_id: 24-25-prem-leicester-city-vs-liverpool
+    season: 2024-2025
+    upstream: [0, 0]
+    corrected: [0, 1]
+    source: >-
+      beyondELO (https://beyondelo.com) gives 0-1; upstream's own player goals give 0-1; upstream matches.csv holds a mid-match snapshot (Sunday 15:30 UTC kickoff); decided 2026-12-07
+  - match_id: 24-25-prem-chelsea-vs-liverpool
+    season: 2024-2025
+    upstream: [1, 0]
+    corrected: [3, 1]
+    source: >-
+      beyondELO (https://beyondelo.com) gives 3-1; upstream's own player goals give 2-1 (the gap fits an own goal, which 2024/25 player rows don't record); upstream matches.csv holds a mid-match snapshot (Sunday 15:30 UTC kickoff); decided 2026-12-07
+  - match_id: 24-25-prem-liverpool-vs-arsenal
+    season: 2024-2025
+    upstream: [2, 0]
+    corrected: [2, 2]
+    source: >-
+      beyondELO (https://beyondelo.com) gives 2-2; upstream's own player goals give 2-2; upstream matches.csv holds a mid-match snapshot (Sunday 15:30 UTC kickoff); decided 2026-12-07
+  - match_id: 24-25-prem-arsenal-vs-newcastle-united
+    season: 2024-2025
+    upstream: [0, 0]
+    corrected: [1, 0]
+    source: >-
+      beyondELO (https://beyondelo.com) gives 1-0; upstream's own player goals give 1-0; upstream matches.csv holds a mid-match snapshot (Sunday 15:30 UTC kickoff); decided 2026-12-07
 
 # players.position -> processed position.
 position_map:
@@ -175,3 +222,6 @@ beyondelo:
     Nottingham Forest: "Nott'm Forest"
     Sunderland AFC: Sunderland
     Tottenham Hotspurs: Spurs
+    # 2024/25 (2026-12-07):
+    Leicester City: Leicester
+    Tottenham Hotspur: Spurs

@@ -8,7 +8,7 @@ from fpl.ingest import ROOT, load_config
 
 CFG = load_config(ROOT / "config" / "pipeline.yaml")
 ENTRIES = CFG["score_corrections"]
-SEASONS = [s["id"] for s in CFG["seasons"]]
+SEASONS = [s["id"] for s in CFG["seasons"] + CFG["prior_seasons"]]
 
 
 def test_there_is_at_least_one_entry() -> None:

@@ -313,6 +313,70 @@ Not built by the pipeline and never a model input. Parquet in
   is a check, not a model input, and each before-match rating is fixed when
   the match is played.
 
+### Prior seasons
+
+Seasons read only as a later season's last season, for player priors (the early-season blend,
+brief section 6, "Horizon and aggregation"; phase 2 plan points 3-4). Never an Elo, team goals
+or league-rate input, and never read through `load_as_of`: the whole season is before any
+read that uses it. Only 2024/25 (decided 2026-12-07). Built by `python -m fpl.prior_season`
+into `data/prior/{season}/` (Parquet plus `build.json`), not committed. Listed under
+`prior_seasons` in config/pipeline.yaml, not `seasons`, so nothing that loops over the
+pipeline's seasons sees it.
+
+| Table | Grain | Columns |
+| --- | --- | --- |
+| `dim_team` | Team | `team_id`, `team_code`, `name`, `short_name` |
+| `dim_player` | Player, end of season | `player_id`, `player_code`, `web_name`, `team_id`, `position` |
+| `fact_fixture` | Premier League match | `match_id`, `season`, `gw`, `kickoff_utc`, `tournament`, `home_team_id`, `away_team_id`, `finished`, `stats_complete`, `home_xg`, `away_xg`, `home_npxg`, `away_npxg`, `home_goals`, `away_goals` |
+| `fact_player_match` | Player × complete match, minutes > 0 | `player_id`, `team_id`, `match_id`, `minutes`, `started`, `goals`, `assists`, `xg`, `xa`, `pens_scored`, `pens_missed`, `tackles`, `interceptions`, `clearances`, `blocks`, `recoveries`, `saves` |
+
+- **Sources:** upstream's `data/2024-2025/`: `matches/GW*/matches.csv`,
+  `playermatchstats/GW*/playermatchstats.csv`, `players/players.csv` (one end-of-season
+  snapshot), `teams/teams.csv`, and `playerstats/playerstats.csv` (check 3 only).
+- **Ids:** `player_id` and `team_id` are 2024/25's own; join to other seasons on
+  `player_code` and `team_code`. Columns mean what they mean in the season tables above.
+- **`dim_player`:** `players.csv` with `position_map`. Its 20 managers (position `Unknown`, for
+  FPL's 2024/25 assistant manager chip) are dropped and counted; a manager with match rows
+  fails the build. `team_id` is the end-of-season club.
+- **`fact_fixture`:** `score_corrections` entries for the season apply, as in the season
+  tables. `stats_complete` follows the season tables' rule (finished, both team xG values,
+  player rows for both clubs).
+- **Team xG of a corrected match:** a match with a `score_corrections` entry for the season
+  takes its team xG from its `fact_player_match` rows, since a wrong upstream score means
+  upstream's match row is not final: each side's `xg` is the sum of its rows' `xg`, and its
+  `npxg` is that sum minus its rows' penalty attempts (`pens_scored` + `pens_missed`) ×
+  `attack.penalty_xg` (config/model.yaml). Only complete matches; others keep blank xG.
+- **`fact_player_match`:** complete matches only. Upstream lists only players who played, so
+  there are no 0-minute rows (2025/26 has them). `started` is `start_min` = 0. `tackles` is
+  upstream `tackles`, as in 2025/26 (2024/25 has both columns, with `tackles` >= `tackles_won`
+  on every row). No blanks to fill: every listed column is populated.
+- **A row's club:** upstream gives each player only his end-of-season club E. A player with no
+  match outside E's matches plays every row for E. A mover (13 in 2024/25) has rows in
+  matches without E: his old club O is the one club common to all of them, and his rows up to
+  and including the last of them go to O, later rows to E. If two clubs are common to them
+  (a single such match), O is the one that has 10 starters in that match without him, which
+  needs him to have started. A row left without a club (O not found, or an O row whose match
+  lacks O) is dropped and counted.
+- **Checks; any breach fails the build and nothing is written:**
+  1. *Scores:* every match's score equals beyondELO's for the same clubs and date (pulled once
+     through `fpl.beyondelo`'s client, cached in `data/external/beyondelo/raw/`, about 4
+     requests; key from `BEYONDELO_API_KEY`), and no club's players' goals exceed its score.
+     A wrong upstream score needs a cited `score_corrections` entry.
+  2. *Player rows:* exactly 11 starters per club per match; minutes 1-90; each row's club is
+     one of its match's two clubs; each club-match's players' xG is within
+     `prior_checks.team_xg_tolerance` of the club's xG.
+  3. *FPL's season figures:* each player's FPL `expected_goals` and `expected_assists` at his
+     last `playerstats.csv` gameweek are within `prior_checks.fpl_player_tolerance` of the sums
+     of his match rows, and the league totals within `prior_checks.fpl_total_tolerance`
+     (relative). Players with match rows but no `playerstats` row fail it. Replaces the FPL
+     API pull, which FPL's terms forbid (clause 28(d); decided 2026-12-07).
+- **`build.json`:** the season, upstream's checkout commit, a SHA-256 over the season's input
+  files, the row counts, every drop by reason, the movers and their clubs, the matches whose
+  team xG came from player rows, and each check's figures.
+- **Read path:** `load_prior_season(season)` in `src/fpl/features.py` returns the four tables.
+  It refuses a season not in `prior_seasons`, a missing build, and a build whose input hash
+  differs from the checkout's files (rebuild: no requests once the beyondELO cache exists).
+
 ## Published outputs
 
 CSV in `outputs/`, committed, read by Excel.

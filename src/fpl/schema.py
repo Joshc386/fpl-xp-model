@@ -144,6 +144,24 @@ PROCESSED_SCHEMA: dict[str, list[Col]] = {
     ],
 }
 
+def _cols(table: str, keep: list[str] | None = None, drop: tuple[str, ...] = ()) -> list[Col]:
+    """`PROCESSED_SCHEMA[table]`'s columns, only `keep` (in table order) or without `drop`."""
+    return [c for c in PROCESSED_SCHEMA[table]
+            if (keep is None or c[0] in keep) and c[0] not in drop]
+
+
+# The prior-season tables (docs/data_contract.md, "Prior seasons"): the season tables' columns
+# that 2024/25 has, plus fact_player_match.started.
+_PM = PROCESSED_SCHEMA["fact_player_match"]
+PRIOR_SCHEMA: dict[str, list[Col]] = {
+    "dim_team": _cols("dim_team", drop=("upstream_elo",)),
+    "dim_player": _cols("dim_player",
+                        keep=["player_id", "player_code", "web_name", "team_id", "position"]),
+    "fact_fixture": _cols("fact_fixture", drop=("home_upstream_elo", "away_upstream_elo")),
+    "fact_player_match": _PM[:4] + [("started", "bool", False)] + _PM[4:],
+}
+
+
 # Natural key of each processed table.
 TABLE_KEYS: dict[str, list[str]] = {
     "dim_player": ["player_id"],

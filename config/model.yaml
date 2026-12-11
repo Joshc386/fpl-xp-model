@@ -100,6 +100,7 @@ minutes:
 attack:
   # The provider's xG for every penalty attempt, verified in shots.csv for 2025/26 and 2026/27
   # (brief 6.3). Own npxG = fact_player_match.xg - (pens_scored + pens_missed) * penalty_xg.
+  # fpl.prior_season uses it too, for the team npxG of a corrected 2024/25 match.
   penalty_xg: 0.7884
   # k, in minutes: share = (own + k' * prior) / (team on the pitch + k'), where k' is this many
   # minutes of the club's play in xG (xA for the xA share) at the club's season-to-date rate per
