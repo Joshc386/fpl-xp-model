@@ -24,7 +24,7 @@ The main session does all the work itself, with no subagents (decided 2026-12-07
 * Python 3.13, pandas, pytest.
 * No hardcoded constants: points values in config/scoring.yaml, model settings in config/model.yaml, optimiser settings in config/optimiser.yaml.
 * Money is £0.1m units internally, £m to one decimal place in output. Times are UTC ISO 8601. Columns are snake_case.
-* Model and backtest code reads data only through `load_as_of` in src/fpl/features.py.
+* Model and backtest code reads data only through `load_as_of` in src/fpl/features.py, and a prior season (2024/25) only through `load_prior_season` there.
 * Never write to outputs/ by hand (only the workflow publishes). Never commit data/.
 * Before committing anything under excel/, run the full suite on Windows with Excel installed; CI skips the 8 Excel tests (decided 2026-11-17).
 * **Holdout (2026/27):** any command marked HOLDOUT below needs Josh's approval first, logged in docs/decisions.md beforehand. Holdout figures go to Josh; after a look, change nothing it scored without his call, logged in docs/decisions.md. Don't open the beyondELO reports unless Josh asks (they hold holdout figures).
@@ -40,6 +40,7 @@ Run Python tools as `.venv/Scripts/python`. Setup: `python -m venv .venv`, then 
 * `-m fpl.publish_decision [--checkout DIR] [--meta FILE]`: prints `publish=true|false` by comparing the checkout commit with `upstream_commit` in `outputs/meta.csv`. Used by `update.yml`.
 * `-m fpl.export --out-dir <dir> [--run-utc ISO]`: write the phase 1 outputs after checks pass (~5 s). Never point at `outputs/` by hand.
 * `-m fpl.models.elo_tune`, `-m fpl.models.goals_tune` and `-m fpl.models.attack_tune`: re-tune Elo settings, the goals-model prior sd and the attack prior strength k on 2025/26 (logs only; ~20 s, ~1 min and ~40 s).
+* `-m fpl.prior_season`: build the prior season (2024/25) into `data/prior/` after its three checks pass (a few seconds). Its beyondELO scores come from the cache (about 4 requests if it is missing; key from `BEYONDELO_API_KEY`). `load_prior_season` refuses a build whose upstream files changed, so re-run after a pull that touches 2024/25. Never run by `run_pipeline` or `update.yml`.
 * `-m fpl.beyondelo`: one-off pull of beyondELO club ratings into `data/external/beyondelo/`. Key from env var `BEYONDELO_API_KEY`, never on the command line. Max 20 requests a run (100/day quota); cached responses are never re-requested.
 * `-m backtest.elo_check`: the validator's Elo check; new dated report in `backtest/reports/` (~5 min). **HOLDOUT** (reads 2026/27).
 * `-m backtest.beyondelo_check`: our Elo vs beyondELO by log-loss; new `backtest/reports/{date}-beyondelo.md`. **HOLDOUT** for its 2026/27 window.
