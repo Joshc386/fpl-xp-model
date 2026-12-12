@@ -13,7 +13,7 @@ A Python pipeline that predicts FPL expected points (xP) for every Premier Leagu
 The main session does all the work itself, with no subagents (decided 2026-12-07; the retired agent files are in `.claude/agents-off/`). It plans, builds, tests, runs the backtest and keeps the docs; Josh signs off phases.
 
 * One task per main session. At about 500k context (50% of the 1M window), finish the current step and hand off with `/handoff`: quality drops beyond half the window.
-* Tests first. Run the affected tests while building; run the full suite and ruff before each commit (long runs in the background).
+* Tests first. Run the affected tests while building, and the affected tests plus ruff before each commit. Run the full suite once per task, in the background, before the task's last commit (decided 2026-12-12: it takes about 40 minutes).
 * Work in the phase order of brief section 13. A phase starts only after Josh signs off the previous one from its report: the backtest report for phases 2 and 3, the acceptance checks for phases 1, 4 and 5. The main session never signs off its own phase.
 * Keep the backtest honest: harness changes (`backtest/`) and model changes go in separate commits, and any change to how the harness scores (metrics, evaluation set, gate) is logged in docs/decisions.md before the run that uses it.
 * The main session owns config/scoring.yaml (fill it from the official 2026/27 FPL rules and cite the source in docs/decisions.md).

@@ -19,8 +19,9 @@ not a poor Elo rating).
 
 Until 2026-12-07 each task was one subagent call, and the Owner column
 names the agent that did it. Since then the main session does every task
-itself: tests first, then the full suite and ruff before it is committed to
-`main` and pushed. Every contract change is written to
+itself: tests first, the affected tests and ruff before each commit, and
+the full suite once per task before its last commit to `main` and push
+(decided 2026-12-12). Every contract change is written to
 `docs/data_contract.md` before its code. Harness and model changes go in
 separate commits.
 
