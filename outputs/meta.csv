@@ -1,2 +1,2 @@
 run_utc,upstream_commit,current_gw,next_gw,next_deadline_utc,model_version,max_horizon,backtest_mae_model,backtest_mae_ep_next,status
-2026-12-11T07:41:40Z,2280163eb51d4543c218449418eaf4afbdc3ec34,14,15,2026-12-12T13:30:00Z,0.1.1-elo,5,,,ok
+2026-12-12T02:37:34Z,97de3944dc9ec64900886c22dfacb10fbbf7780c,14,15,2026-12-12T13:30:00Z,0.1.1-elo,5,,,ok
