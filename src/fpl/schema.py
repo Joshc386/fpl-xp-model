@@ -151,12 +151,13 @@ def _cols(table: str, keep: list[str] | None = None, drop: tuple[str, ...] = ())
 
 
 # The prior-season tables (docs/data_contract.md, "Prior seasons"): the season tables' columns
-# that 2024/25 has, plus fact_player_match.started.
+# that 2024/25 has, plus dim_player.first_gw and fact_player_match.started.
 _PM = PROCESSED_SCHEMA["fact_player_match"]
 PRIOR_SCHEMA: dict[str, list[Col]] = {
     "dim_team": _cols("dim_team", drop=("upstream_elo",)),
     "dim_player": _cols("dim_player",
-                        keep=["player_id", "player_code", "web_name", "team_id", "position"]),
+                        keep=["player_id", "player_code", "web_name", "team_id", "position"])
+    + [("first_gw", "int", True)],
     "fact_fixture": _cols("fact_fixture", drop=("home_upstream_elo", "away_upstream_elo")),
     "fact_player_match": _PM[:4] + [("started", "bool", False)] + _PM[4:],
 }

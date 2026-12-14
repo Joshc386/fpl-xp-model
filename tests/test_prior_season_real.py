@@ -52,6 +52,22 @@ def test_the_three_checks_pass(checked) -> None:
     assert rows["team_xg_max_gap"] <= 0.65
 
 
+def test_first_gw_is_never_after_a_players_first_match(checked) -> None:
+    # decisions 2026-12-14: 51 of 2025/26's 404 returning players were listed after GW1.
+    built, _, _ = checked
+    t = built.tables
+    first_match = (
+        t["fact_player_match"]
+        .merge(t["fact_fixture"][["match_id", "gw"]], on="match_id")
+        .groupby("player_id")
+        .gw.min()
+    )
+    first = t["dim_player"].set_index("player_id").first_gw
+    played = first.reindex(first_match.index)
+    assert played.notna().all() and (played <= first_match).all()
+    assert first.min() == 1 and first.max() <= 38
+
+
 def test_drops_movers_and_completeness(checked) -> None:
     built, _, _ = checked
     assert built.dropped == {"managers": 20, "club_unresolved": 4, "match_not_complete": 0}

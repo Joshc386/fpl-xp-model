@@ -167,7 +167,7 @@ def raw_season() -> PriorRaw:
         pms=pd.DataFrame(rows),
         players=pd.DataFrame(pa + pb + pc + pd_ + special),
         teams=TEAMS,
-        playerstats=pd.DataFrame({"id": [7], "gw": [38]}),
+        playerstats=pd.DataFrame({"id": [7, 7, 7, 8], "gw": [38, 3, 5, 1]}),
     )
 
 
@@ -195,6 +195,13 @@ def test_managers_are_dropped_and_counted(built) -> None:
         "MID",
         1007,
     ]
+
+
+def test_first_gw_is_the_players_first_playerstats_gameweek(built) -> None:
+    # 7's rows are out of gameweek order; 9 has no playerstats row, so no first_gw.
+    first = built.tables["dim_player"].set_index("player_id").first_gw
+    assert (first[7], first[8]) == (3, 1)
+    assert pd.isna(first[9]) and first.dtype == "Int64"
 
 
 def test_a_manager_with_match_rows_fails() -> None:

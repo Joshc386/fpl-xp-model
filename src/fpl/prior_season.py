@@ -107,9 +107,16 @@ def build_dim_team(teams: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_dim_player(
-    players: pd.DataFrame, teams: pd.DataFrame, position_map: dict[str, str]
+    players: pd.DataFrame,
+    playerstats: pd.DataFrame,
+    teams: pd.DataFrame,
+    position_map: dict[str, str],
 ) -> tuple[pd.DataFrame, int]:
-    """dim_player from the end-of-season players.csv, and the number of managers dropped."""
+    """dim_player from the end-of-season players.csv, and the number of managers dropped.
+
+    `first_gw` is the player's first gameweek in playerstats.csv, when FPL first listed him
+    (null with no row): the early-season blend's rate denominators start there.
+    """
     managers = players.position == MANAGER
     df = players[~managers].reset_index(drop=True)
     position = df.position.map(position_map)
@@ -127,6 +134,8 @@ def build_dim_player(
             "position": position.astype("str"),
         }
     )
+    first_gw = playerstats.groupby(to_int(playerstats.id, "playerstats.id")).gw.min()
+    out["first_gw"] = out.player_id.map(first_gw).astype("Int64")
     return out, int(managers.sum())
 
 
@@ -313,7 +322,9 @@ def build(
             f"{int(other.sum())} matches are not {prem!r} matches: "
             f"{raw.matches.match_id[other].tolist()[:5]}"
         )
-    dim_player, managers = build_dim_player(raw.players, raw.teams, cfg["position_map"])
+    dim_player, managers = build_dim_player(
+        raw.players, raw.playerstats, raw.teams, cfg["position_map"]
+    )
     rows = player_rows(raw)
     club, movers = assign_clubs(rows)
     rows = rows.assign(club=club)
