@@ -208,6 +208,20 @@ When a gap is fixed, delete its entry and log the fix in `docs/decisions.md`.
     player. The backtest scores the next gameweek only, so the gate isn't
     affected.
   - **Idea:** v2 reads return dates from `news`.
+- **Last season counts a loan out as non-starts** (2026-12-14, early-season
+  blend).
+  - **Gap:** a player's last-season start and bench rates count his club's
+    matches from the gameweek FPL first listed him to the end of the season.
+    A player loaned out or gone mid-season stays listed (status `u`), so his
+    later matches count as non-starts. 16 of the 404 2025/26 players with
+    2024/25 minutes were `u` for 10 or more gameweeks after their last
+    2024/25 appearance.
+  - **Effect:** such a player's start rate reads low early in the next
+    season, until his own starts outweigh last season's.
+  - **Idea:** the same status history per gameweek as the entry above, used
+    to leave `u` gameweeks out of last season's denominators. 2024/25's
+    `playerstats.csv` has it; the 2025/26 route would need it in the season
+    tables.
 
 - **Home advantage shrunk towards zero in small pools** (2026-11-14).
   - **Gap:** the Elo goals model's prior on the home coefficient is centred

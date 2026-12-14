@@ -120,6 +120,16 @@ _Avoid_: training set, dev set
 Any scoring of the model or a component on 2026/27 to date. Each is approved by Josh and logged in `docs/decisions.md` before it runs; its 2026/27 figures go to Josh, and nothing the look scored changes afterwards without his call, logged in `docs/decisions.md` (since 2026-12-07 the main session both builds and scores). The **outside-source Elo check**'s 2026/27 window is the third look; it runs again only after a **poor Elo rating** and a rebuild.
 _Avoid_: test-set peek, validation run
 
+### Player model
+
+**Last season**:
+The season before the one being read, joined on `player_code`: 2024/25 for 2025/26 reads (the prior-season build, player priors only) and 2025/26 for 2026/27 reads. Only its complete Premier League matches count. A player has a last season if he played at least one minute in them; a player only listed by FPL, such as one on loan elsewhere all season, has none. His rates' denominators count his club's matches from the gameweek FPL first listed him (decided 2026-12-14).
+_Avoid_: prior season (the build's name, not the player's), previous year
+
+**Early-season blend**:
+How a player's last season informs this season's minutes and attack, fading as this season's evidence grows. Minutes: each of its five rates is w × this season's rate + (1 − w) × last season's, w = n ÷ (n + k), where n is his club's Premier League fixtures this season while FPL listed him (a double gameweek counts 2). Attack: last season's npxG, xA and team figures on the pitch count at a discount d alongside this season's, before the shrinkage toward the club-position prior, so last season weighs in proportion to the time he played. It never feeds the FPL assists ratio, team goals or the league rates. A player with no last season is unaffected (decided 2026-12-14).
+_Avoid_: prior-season blend, carry-over
+
 ### Player metrics (`players.csv`)
 
 Unless stated, every metric covers **season to date**: the current season's finished Premier League fixtures up to the as-of gameweek. Per-match stats (xG, xA) use complete matches only.

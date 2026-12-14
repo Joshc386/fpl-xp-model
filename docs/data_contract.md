@@ -326,18 +326,21 @@ pipeline's seasons sees it.
 | Table | Grain | Columns |
 | --- | --- | --- |
 | `dim_team` | Team | `team_id`, `team_code`, `name`, `short_name` |
-| `dim_player` | Player, end of season | `player_id`, `player_code`, `web_name`, `team_id`, `position` |
+| `dim_player` | Player, end of season | `player_id`, `player_code`, `web_name`, `team_id`, `position`, `first_gw` |
 | `fact_fixture` | Premier League match | `match_id`, `season`, `gw`, `kickoff_utc`, `tournament`, `home_team_id`, `away_team_id`, `finished`, `stats_complete`, `home_xg`, `away_xg`, `home_npxg`, `away_npxg`, `home_goals`, `away_goals` |
 | `fact_player_match` | Player × complete match, minutes > 0 | `player_id`, `team_id`, `match_id`, `minutes`, `started`, `goals`, `assists`, `xg`, `xa`, `pens_scored`, `pens_missed`, `tackles`, `interceptions`, `clearances`, `blocks`, `recoveries`, `saves` |
 
 - **Sources:** upstream's `data/2024-2025/`: `matches/GW*/matches.csv`,
   `playermatchstats/GW*/playermatchstats.csv`, `players/players.csv` (one end-of-season
-  snapshot), `teams/teams.csv`, and `playerstats/playerstats.csv` (check 3 only).
+  snapshot), `teams/teams.csv`, and `playerstats/playerstats.csv` (check 3 and `first_gw`).
 - **Ids:** `player_id` and `team_id` are 2024/25's own; join to other seasons on
   `player_code` and `team_code`. Columns mean what they mean in the season tables above.
 - **`dim_player`:** `players.csv` with `position_map`. Its 20 managers (position `Unknown`, for
   FPL's 2024/25 assistant manager chip) are dropped and counted; a manager with match rows
-  fails the build. `team_id` is the end-of-season club.
+  fails the build. `team_id` is the end-of-season club. `first_gw` is the first gameweek with
+  a `playerstats.csv` row for the player, when FPL first listed him: the early-season blend's
+  rate denominators start there (decided 2026-12-14). A player with match rows but no
+  `playerstats` row already fails check 3; one with neither gets a null `first_gw`.
 - **`fact_fixture`:** `score_corrections` entries for the season apply, as in the season
   tables. `stats_complete` follows the season tables' rule (finished, both team xG values,
   player rows for both clubs).
@@ -642,3 +645,9 @@ DataFrames only; in phase 1, `export.py` writes `elo_ratings.csv` and
   raises by design (decided 2026-11-25).
 - Clubs are matched across seasons on `team_code`, never `team_id` (brief
   data rule 6).
+- **Last season** (the early-season blend; brief section 6, "Horizon and
+  aggregation"): minutes and attack also read the season before `season`,
+  joined on `player_code`. 2025/26 reads use `load_prior_season("2024-2025")`,
+  so they raise `PriorSeasonError` without a current build; 2026/27 reads use
+  the 2025/26 read at as-of 38, as `load_history` does. Their output columns
+  are unchanged (decided 2026-12-14).
