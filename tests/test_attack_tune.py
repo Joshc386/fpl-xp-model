@@ -77,7 +77,10 @@ def last_season(roles: str) -> LastSeason:
 
 
 def small_config(grid: list[float] | None = None) -> dict:
+    """The real config on the synthetic grids, with k = 900 and d = 0 whatever
+    config/model.yaml holds."""
     cfg = model_config()
+    cfg["attack"] |= {"prior_minutes": 900, "last_season_discount": 0}
     cfg["attack_tune"] |= {"as_of_gameweeks": [1, 2], "early_as_of_gameweeks": [1, 1],
                            "prior_minutes_grid": grid or GRID,
                            "last_season_discount_grid": DISCOUNTS}
@@ -327,7 +330,7 @@ def test_a_season_with_no_last_season_is_refused(monkeypatch: pytest.MonkeyPatch
     ({"last_season_discount_grid": [-0.1, 0.5]}, "within 0-1"),
     ({"early_as_of_gameweeks": [0, 5]}, "early_as_of_gameweeks"),
     ({"early_as_of_gameweeks": [5, 40]}, "early_as_of_gameweeks"),
-    ({"prior_minutes_grid": [0, 90, 1800]}, "prior_minutes 900 is not in"),
+    ({"prior_minutes_grid": [0, 90, 1800]}, "is not in attack_tune.prior_minutes_grid"),
 ])
 def test_main_refuses_a_bad_blend_plan_before_reading(monkeypatch: pytest.MonkeyPatch,
                                                       change: dict, match: str) -> None:
