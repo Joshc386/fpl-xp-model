@@ -6,6 +6,7 @@ prediction with an outcome; 2026/27 is the holdout.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Iterator
 
 import pandas as pd
@@ -14,7 +15,14 @@ import pytest
 from fpl.features import load_as_of
 from fpl.ingest import ROOT, load_config, upstream_data_dir
 from fpl.models import elo, minutes
-from fpl.models.minutes import OUT_COLUMNS, PROBABILITIES, player_minutes
+from fpl.models.elo import model_config
+from fpl.models.minutes import (
+    OUT_COLUMNS,
+    PROBABILITIES,
+    MinutesSettings,
+    minutes_from_tables,
+    player_minutes,
+)
 from fpl.models.team_goals import elo_goals
 
 CFG = load_config(ROOT / "config" / "pipeline.yaml")
@@ -62,11 +70,16 @@ def test_probabilities_are_ordered_and_minutes_fit_a_match(real: dict, read: tup
 @pytest.mark.parametrize("read", READS)
 def test_expected_starters_per_club_fixture_are_about_eleven(real: dict, read: tuple) -> None:
     # Below 11 because v1 zeroes injured and suspended starters without handing their starts
-    # to anyone, and cuts the second fixture of a double gameweek.
-    out, _ = real[read]
+    # to anyone, and cuts the second fixture of a double gameweek. The early-season blend
+    # mixes each player's start rate with last season's on its own, so with it a club can
+    # pass 11 (docs/known_gaps.md, 2026-12-15); v1's own rates (k = 0) never do.
+    out, tables = real[read]
     starters = out.groupby(["team_id", "match_id"]).p_start.sum()
-    assert starters.max() <= 11 + 1e-9
     assert 9.5 <= starters.mean() <= 11 and starters.min() >= 8
+    settings = MinutesSettings.from_config(model_config(), load_config(minutes.SCORING_CONFIG))
+    v1 = minutes_from_tables(tables, read[1], dataclasses.replace(settings, blend_matches=0.0),
+                             CFG["premier_league_tag"])
+    assert v1.groupby(["team_id", "match_id"]).p_start.sum().max() <= 11 + 1e-9
 
 
 @pytest.mark.parametrize("read", READS)

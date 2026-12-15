@@ -222,6 +222,32 @@ When a gap is fixed, delete its entry and log the fix in `docs/decisions.md`.
     to leave `u` gameweeks out of last season's denominators. 2024/25's
     `playerstats.csv` has it; the 2025/26 route would need it in the season
     tables.
+- **Minutes forgets this season beyond six gameweeks** (2026-12-15,
+  early-season blend).
+  - **Gap:** v1's rates use the last six gameweeks only, but the blend's n
+    counts the whole season, so from about GW11 last season stands in for
+    the part of this season v1 ignores. One k serves both jobs: on 2025/26
+    the best k is 2 for reads as of GW1-10 and 10-15 from GW11, and the
+    season-wide 6 is a compromise.
+  - **Effect:** as-of 1-5 `p_60` Brier is 0.158 at k = 6 against 0.151 at
+    k = 2, and as-of 6-10 gains almost nothing on v1 (0.1229 against
+    0.1232); later reads give up a little against k = 10-15.
+  - **Idea:** give v1 a season-long anchor, or cap n at v1's window, then
+    re-tune k.
+- **A club's expected starters can pass 11** (2026-12-15, early-season
+  blend).
+  - **Gap:** the blend mixes each player's start rate with last season's on
+    its own, so a club that signed regulars from other clubs gets their old
+    start rates at once, and one whose starters were backups elsewhere falls
+    short. At k = 6 a club fixture's summed `p_start` reaches 12.44 at
+    2025/26 as-of 1 (35 of 100 club fixtures over 11, the lowest 6.99),
+    11.94 at as-of 5 and 11.23 at as-of 32; v1's never passes 11.
+  - **Effect:** those clubs' clean-sheet expectations read high (attack
+    rescales its shares per club, so it is unaffected). The tuner's Brier
+    scores already include the error.
+  - **Idea:** scale a club fixture's start rates down to 11 when they sum
+    past it, measured with `fpl.models.minutes_tune`. It would not fix the
+    clubs that fall short.
 
 - **Home advantage shrunk towards zero in small pools** (2026-11-14).
   - **Gap:** the Elo goals model's prior on the home coefficient is centred
