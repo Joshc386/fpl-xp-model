@@ -14,8 +14,8 @@ import pytest
 
 import synth
 from fpl.ingest import load_config
-from fpl.models import elo, minutes
-from fpl.models.elo import model_config
+from fpl.models import elo, last_season, minutes
+from fpl.models.elo import model_config, pipeline_config
 from fpl.models.minutes import (
     OUT_COLUMNS,
     PROBABILITIES,
@@ -28,12 +28,20 @@ from fpl.models.team_goals import elo_goals
 
 @pytest.fixture
 def on_synth(monkeypatch: pytest.MonkeyPatch, synth_load: Callable[[int, str], dict]) -> None:
-    """Point the minutes and Elo components' loader at the synthetic 2025-2026 season."""
+    """Point the minutes and Elo components' loader at the synthetic 2025-2026 season, which
+    is the first configured season (no prior season), so it has no last season. As in CI,
+    which has no data/prior/, reading a prior-season build fails."""
     def load(season: str, as_of: int, mode: str) -> dict:
         return synth_load(as_of, mode)
 
+    def no_prior(*args: object, **kwargs: object) -> None:
+        pytest.fail("a synthetic read must not read a prior-season build")
+
+    no_prior_cfg = {**pipeline_config(), "prior_seasons": []}
     monkeypatch.setattr(minutes, "load_as_of", load)
     monkeypatch.setattr(elo, "load_as_of", load)
+    monkeypatch.setattr(last_season, "pipeline_config", lambda: no_prior_cfg)
+    monkeypatch.setattr(last_season, "load_prior_season", no_prior)
 
 
 pytestmark = pytest.mark.usefixtures("on_synth")
@@ -140,3 +148,14 @@ def test_as_of_0_has_no_players_and_returns_no_rows() -> None:
 
 def test_as_of_38_has_no_horizon_and_returns_no_rows() -> None:
     assert player_minutes(synth.SEASON, 38, "backtest").empty
+
+
+def test_the_first_configured_season_has_no_last_season_so_nothing_is_blended(
+        monkeypatch: pytest.MonkeyPatch, synth_load: Callable[[int, str], dict]) -> None:
+    cfg = model_config()
+    cfg["minutes"]["blend_matches"] = 6
+    monkeypatch.setattr(minutes, "model_config", lambda: cfg)
+    settings = MinutesSettings.from_config(cfg, load_config(minutes.SCORING_CONFIG))
+    pd.testing.assert_frame_equal(
+        player_minutes(synth.SEASON, 4, "backtest"),
+        minutes_from_tables(synth_load(4, "backtest"), 4, settings, "prem"), check_exact=True)

@@ -93,6 +93,11 @@ minutes:
   # team-doubles (408 player rows), 0.043; the derivation is in the task 5 report, kept out of
   # the log for the validator's independence. Small sample; revisit with its diagnostics.
   second_fixture_discount: 0.04
+  # k, in fixtures: the early-season blend (brief 6, "Horizon and aggregation"). Each of the
+  # five rates is w x this season's + (1 - w) x last season's, w = n / (n + k), n his club's
+  # fixtures this season while FPL listed him (a double gameweek counts 2). 0 is v1 (no blend),
+  # until `python -m fpl.models.minutes_tune` sets it (docs/plans/early-season-blend.md).
+  blend_matches: 0
 
 # The attack component, part 1 (brief 6.3, task 7a; models/attack.py): each player's share of
 # his club's non-penalty xG and xA while he is on the pitch, shrunk toward a position-and-team
@@ -125,6 +130,14 @@ attack:
   # end-of-season positions). 2025/26 only; 40 and 50 are within 0.002%; every k from 10 up
   # beats the single league ratio on both (docs/decisions.md, 2026-12-07).
   assists_prior_xa: 50
+
+# The minutes blend tuner (early-season blend phase 3; models/minutes_tune.py, logs only): the
+# rule above minutes.blend_matches, run by `python -m fpl.models.minutes_tune`.
+minutes_tune:
+  season: "2025-2026"         # never 2026/27: it is the holdout
+  as_of_gameweeks: [1, 37]    # inclusive backtest reads; each predicts the next max_horizon GWs
+  early_as_of_gameweeks: [1, 5]   # also logged alone (docs/plans/early-season-blend.md)
+  blend_matches_grid: [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30]
 
 # The attack prior-strength tuner (task 7c; models/attack_tune.py, logs only): the rule above
 # attack.prior_minutes, run by `python -m fpl.models.attack_tune`.

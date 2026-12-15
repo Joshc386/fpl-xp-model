@@ -10,6 +10,10 @@ For each player, from his last `minutes.windows` Premier League gameweeks with a
 * `p_appear` = p_start + (1 - p_start) * bench rate, `p_60` = p_start * P(60 | start), and
   `exp_minutes` = p_start * minutes given a start + (1 - p_start) * bench rate * minutes given
   a bench appearance.
+Before the projection, the early-season blend (brief section 6, "Horizon and aggregation"):
+each of a player's five rates becomes w x this season's + (1 - w) x last season's,
+w = n / (n + k), n his club's fixtures this season while FPL listed him (a double counts 2)
+and k `minutes.blend_matches`; a player with no last season keeps this season's rates.
 In a club's second fixture of a double gameweek the start rate is cut by
 `minutes.second_fixture_discount`. Last, the availability override: status injured, suspended,
 unavailable or not available sets all four to 0 in every gameweek of the horizon, and a chance
@@ -30,7 +34,9 @@ import pandas as pd
 from fpl.features import load_as_of
 from fpl.ingest import ROOT, load_config
 from fpl.models.elo import model_config, pipeline_config
+from fpl.models.last_season import load_last_season
 from fpl.models.minutes_rates import (
+    PRIOR_RATES,
     MinutesError,
     gameweek_counts,
     gameweek_history,
@@ -61,12 +67,16 @@ class MinutesSettings:
     second_fixture_discount: float
     long_minutes: int
     max_horizon: int
+    blend_matches: float
 
     def __post_init__(self) -> None:
         gameweek_weights(self.windows, self.weights)
         if not self.prior_strength > 0:
             raise MinutesError(f"minutes.prior_strength must be positive, got "
                                f"{self.prior_strength}")
+        if not self.blend_matches >= 0:
+            raise MinutesError(f"minutes.blend_matches must be 0 or more, got "
+                               f"{self.blend_matches}")
         if not 0 <= self.second_fixture_discount < 1:
             raise MinutesError(f"minutes.second_fixture_discount must be in [0, 1), got "
                                f"{self.second_fixture_discount}")
@@ -82,7 +92,7 @@ class MinutesSettings:
                    tuple(float(w) for w in m["window_weights"]), float(m["prior_strength"]),
                    float(m["second_fixture_discount"]),
                    int(scoring_cfg["appearance"]["long_min_minutes"]),
-                   int(model_cfg["max_horizon"]))
+                   int(model_cfg["max_horizon"]), float(m["blend_matches"]))
 
     @property
     def gameweek_weights(self) -> np.ndarray:
@@ -137,6 +147,24 @@ def club_fixtures(fixtures: pd.DataFrame, as_of_gw: int, horizon: int,
     return sides[["team_id", "match_id", "gw", "kickoff_utc", "nth"]].reset_index(drop=True)
 
 
+def blend(rates: pd.DataFrame, fixtures: pd.Series, codes: pd.Series, last: pd.DataFrame,
+          k: float) -> pd.DataFrame:
+    """The early-season blend of `rates` (one row per player_id, the `PRIOR_RATES` columns)
+    with `last` (the same columns per player_code; `last_season.LastSeason.minutes`).
+
+    Each rate becomes w x this season's + (1 - w) x last season's, w = n / (n + k), where n is
+    `fixtures` (player_id -> his club's fixtures this season while FPL listed him; missing
+    reads 0) and `codes` maps player_id to player_code. A player not in `last` keeps this
+    season's rates. With k = 0, w is 1 (also at n = 0), so every rate is this season's exactly.
+    """
+    cols = list(PRIOR_RATES)
+    n = fixtures.reindex(rates.index, fill_value=0).astype("float64")
+    w = (n / (n + k)).where(n + k > 0, 1.0)
+    prev = last[cols].reindex(codes.reindex(rates.index).to_numpy()).set_axis(rates.index)
+    mixed = rates[cols].mul(w, axis=0) + prev.mul(1 - w, axis=0)
+    return rates.assign(**mixed.fillna(rates[cols]))
+
+
 def project(players: pd.DataFrame, fixtures: pd.DataFrame, settings: MinutesSettings,
             next_gw: int) -> pd.DataFrame:
     """Per player per fixture of his club: the hand-off columns (`OUT_COLUMNS`).
@@ -170,13 +198,16 @@ def project(players: pd.DataFrame, fixtures: pd.DataFrame, settings: MinutesSett
 
 
 def minutes_from_tables(tables: dict[str, pd.DataFrame], as_of_gw: int,
-                        settings: MinutesSettings, prem_tag: str) -> pd.DataFrame:
-    """The pure core of `player_minutes`: its rows from one `load_as_of` read.
+                        settings: MinutesSettings, prem_tag: str,
+                        last: pd.DataFrame | None = None) -> pd.DataFrame:
+    """The pure core of `player_minutes`: its rows from one `load_as_of` read and last
+    season's rates per player_code (`last`, `LastSeason.minutes`; None for no last season).
 
     Every `dim_player` player gets a row for each fixture of his `dim_player` club in the
     horizon. His rates use his own history whatever the club, and the position priors use
-    every gameweek of the season up to `as_of_gw`. The chance of playing scales the next
-    gameweek, `as_of_gw` + 1, only.
+    every gameweek of the season up to `as_of_gw`; then `blend` with `last`, n counting every
+    gameweek up to `as_of_gw`. The chance of playing scales the next gameweek, `as_of_gw` + 1,
+    only.
     """
     players = tables["dim_player"]
     depth = max(as_of_gw, settings.windows[-1])
@@ -185,6 +216,9 @@ def minutes_from_tables(tables: dict[str, pd.DataFrame], as_of_gw: int,
     positions = players.set_index("player_id").position
     rates = player_rates(counts, positions, settings.gameweek_weights,
                          position_priors(counts, positions), settings.prior_strength)
+    if last is not None:
+        rates = blend(rates, counts.groupby("player_id").fixtures.sum(),
+                      players.set_index("player_id").player_code, last, settings.blend_matches)
     every, next_gw = availability(players.status, players.chance_next)
     frame = players[["player_id", "team_id"]].join(rates, on="player_id").assign(
         available=every, available_next=next_gw)
@@ -199,10 +233,15 @@ def player_minutes(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
     with `gw` in (as_of_gw, as_of_gw + max_horizon]: `player_id`, `team_id`, `match_id`,
     `gw`, `p_appear`, `p_start`, `p_60`, `exp_minutes`. A blank gameweek has no row; a double
     has two. No rows at as-of 0, where `dim_player` is empty, or at the season's last as-of.
+    The early-season blend uses `load_last_season` (None for the first configured season).
     """
-    settings = MinutesSettings.from_config(model_config(), load_config(SCORING_CONFIG))
+    cfg = model_config()
+    settings = MinutesSettings.from_config(cfg, load_config(SCORING_CONFIG))
+    last = load_last_season(season, settings.long_minutes, settings.prior_strength,
+                            float(cfg["attack"]["penalty_xg"]))
     out = minutes_from_tables(load_as_of(season, as_of_gw, mode), as_of_gw, settings,
-                              pipeline_config()["premier_league_tag"])
+                              pipeline_config()["premier_league_tag"],
+                              None if last is None else last.minutes)
     log.info("minutes %s as-of %d (%s): %d rows, %d players", season, as_of_gw, mode, len(out),
              out.player_id.nunique())
     return out

@@ -178,3 +178,19 @@ def test_2627_ratio_pools_both_seasons_under_the_current_rules() -> None:
     history = elo.load_history("2026-2027", 10, "live")
     rates = league_rates(history, POOL_SEASONS, RULES_FROM, CFG["premier_league_tag"])
     assert rates.assists_ratio == pytest.approx((942 + 243) / (680.05 + 176.97), rel=1e-4)
+
+
+def test_attack_uses_the_minutes_components_rows_blend_included(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """With an early-season blend (k = 6), attack's fixture returns are its core's on
+    player_minutes' rows: both blend with the same last season."""
+    read = ("2025-2026", 5, "backtest")
+    cfg = model_config()
+    cfg["minutes"]["blend_matches"] = 6
+    for module in (minutes, attack):
+        monkeypatch.setattr(module, "model_config", lambda: cfg)
+    want = attack.attack_from_history(
+        elo.load_history(*read), minutes.player_minutes(*read), team_goals(*read),
+        attack.AttackSettings.from_config(cfg), RULES_FROM, POOL_SEASONS,
+        load_config(minutes.SCORING_CONFIG), CFG["premier_league_tag"])
+    pd.testing.assert_frame_equal(attack.attack(*read), want)

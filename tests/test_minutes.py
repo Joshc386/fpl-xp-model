@@ -11,6 +11,7 @@ import pytest
 from fpl.ingest import ROOT, load_config
 from fpl.models import minutes
 from fpl.models.elo import model_config
+from fpl.models.last_season import LastSeason
 from fpl.models.minutes import (
     OUT_COLUMNS,
     PROBABILITIES,
@@ -78,7 +79,8 @@ def test_club_fixtures_are_the_league_fixtures_after_as_of_within_the_horizon() 
 
 OUTPUTS = [*PROBABILITIES, "exp_minutes"]
 SETTINGS = MinutesSettings(windows=(1, 3, 6), weights=(1.0, 1.0, 1.0), prior_strength=1.0,
-                           second_fixture_discount=0.1, long_minutes=60, max_horizon=5)
+                           second_fixture_discount=0.1, long_minutes=60, max_horizon=5,
+                           blend_matches=6.0)
 RATES_10 = {"start_rate": 0.7, "p60_given_start": 0.77, "minutes_given_start": 78.0,
             "bench_rate": 0.65 / 1.5, "minutes_given_bench": 18.8}
 
@@ -140,12 +142,14 @@ def test_the_settings_come_from_model_yaml_and_the_60_minute_line_from_scoring_y
     assert s.windows == (1, 3, 6) and s.long_minutes == 60 and s.max_horizon == 5
     assert len(s.weights) == 3 and s.prior_strength > 0 and 0 <= s.second_fixture_discount < 1
     assert s.gameweek_weights[0] == pytest.approx(1.0)
+    assert s.blend_matches >= 0
 
 
 @pytest.mark.parametrize("change", [
     {"prior_strength": 0}, {"prior_strength": -1}, {"second_fixture_discount": 1.0},
     {"second_fixture_discount": -0.1}, {"long_minutes": 0}, {"max_horizon": 0},
-    {"windows": (3, 1)}, {"weights": (1.0, 1.0)},
+    {"windows": (3, 1)}, {"weights": (1.0, 1.0)}, {"blend_matches": -1.0},
+    {"blend_matches": float("nan")},
 ])
 def test_bad_settings_are_rejected(change: dict) -> None:
     with pytest.raises(MinutesError):
@@ -225,9 +229,36 @@ def test_player_minutes_reads_load_as_of_with_its_own_arguments(
         return horizon_tables("a", None)
 
     monkeypatch.setattr(minutes, "load_as_of", load)
+    monkeypatch.setattr(minutes, "load_last_season", lambda *args: None)
     out = minutes.player_minutes("2026-2027", 5, "live")
     assert calls == [("2026-2027", 5, "live")]
     assert sorted(set(out.gw)) == [6, 7, 8, 9, 10]
+
+
+def test_player_minutes_blends_the_last_season_it_loads_with_its_own_settings(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    t = horizon_tables("a", None)
+    t["dim_player"] = t["dim_player"].assign(player_code=t["dim_player"].player_id + 1000)
+    last = LastSeason(pd.DataFrame({"start_rate": [0.2], "p60_given_start": [0.5],
+                                    "minutes_given_start": [70.0], "bench_rate": [0.6],
+                                    "minutes_given_bench": [15.0]},
+                                   index=pd.Index([1010], name="player_code")), pd.DataFrame())
+    cfg = model_config()
+    cfg["minutes"]["blend_matches"] = 4
+    calls: list[tuple] = []
+
+    def load_last(*args: object) -> LastSeason:
+        calls.append(args)
+        return last
+
+    monkeypatch.setattr(minutes, "load_as_of", lambda *args: t)
+    monkeypatch.setattr(minutes, "load_last_season", load_last)
+    monkeypatch.setattr(minutes, "model_config", lambda: cfg)
+    out = minutes.player_minutes("2025-2026", 5, "backtest")
+    s = MinutesSettings.from_config(cfg, load_config(ROOT / "config" / "scoring.yaml"))
+    assert calls == [("2025-2026", s.long_minutes, s.prior_strength, cfg["attack"]["penalty_xg"])]
+    pd.testing.assert_frame_equal(out, minutes_from_tables(t, 5, s, PREM, last.minutes))
+    assert not out.equals(minutes_from_tables(t, 5, s, PREM))
 
 
 def with_new_arrivals(statuses: dict[int, str]) -> dict:

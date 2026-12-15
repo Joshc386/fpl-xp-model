@@ -6,9 +6,14 @@ horizon (3 gameweeks) has club 1's double in GW9 and its blank in GW10. Statuses
 doubtful (75, which scales GW8, the next gameweek, only), 103 available with a chance of 0
 (2025/26's quirk), 104 injured, 201 not available, 203 a new signing with no gameweek yet
 (so the DEF prior).
+
+The output is v1's: with no last season, and with a last season for every player at
+`blend_matches` 0, the early-season blend changes nothing.
 """
 
 from __future__ import annotations
+
+import dataclasses
 
 import pandas as pd
 import pytest
@@ -17,7 +22,8 @@ from fpl.models.minutes import MinutesSettings, minutes_from_tables
 from minutes_tables import PREM, tables
 
 SETTINGS = MinutesSettings(windows=(1, 3, 6), weights=(1.0, 1.0, 1.0), prior_strength=1.0,
-                           second_fixture_discount=0.1, long_minutes=60, max_horizon=3)
+                           second_fixture_discount=0.1, long_minutes=60, max_horizon=3,
+                           blend_matches=6.0)
 # (minutes, starts) for GW1-7; club 1's GW5 is a double, club 2's GW4 a blank.
 HISTORY = {
     (101, 1): [(90, 1), (90, 1), (90, 1), (90, 1), (180, 2), (90, 1), (90, 1)],
@@ -85,6 +91,18 @@ def test_the_output_is_unchanged() -> None:
     # m13 and m14 are both GW9 (club 1's double; m13 kicks off first); club 1 is blank in GW10.
     assert out.gw.tolist() == [8] * 8 + [9] * 13 + [10] * 3
     assert out.team_id.tolist() == [1] * 5 + [2] * 3 + [1] * 5 + [2] * 3 + [1] * 5 + [2] * 3
+
+
+def test_k_0_with_a_last_season_for_every_player_is_v1_exactly() -> None:
+    t = regression_tables()
+    t["dim_player"] = t["dim_player"].assign(player_code=t["dim_player"].player_id + 1000)
+    last = pd.DataFrame({"start_rate": 0.1, "p60_given_start": 0.2, "minutes_given_start": 30.0,
+                         "bench_rate": 0.9, "minutes_given_bench": 5.0},
+                        index=pd.Index(t["dim_player"].player_code, name="player_code"))
+    k0 = dataclasses.replace(SETTINGS, blend_matches=0.0)
+    pd.testing.assert_frame_equal(minutes_from_tables(t, 7, k0, PREM, last),
+                                  minutes_from_tables(regression_tables(), 7, SETTINGS, PREM),
+                                  check_exact=True)
 
 
 def test_two_rows_check_by_hand() -> None:

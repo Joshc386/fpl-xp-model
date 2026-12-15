@@ -56,6 +56,7 @@ from fpl.features import load_as_of
 from fpl.ingest import load_config
 from fpl.models.attack_history import _ratio, player_match_history
 from fpl.models.elo import EloSettings, SeasonRead, load_history, model_config, pipeline_config
+from fpl.models.last_season import load_last_season
 from fpl.models.minutes import SCORING_CONFIG, MinutesSettings, minutes_from_tables
 from fpl.models.team_goals import GoalsSettings, team_goals_from_history
 from fpl.models.team_penalties import penalty_prior
@@ -306,7 +307,8 @@ def attack(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
     `mode` goes to `load_as_of`. The `player_minutes` rows (same players, fixtures and order):
     `player_id`, `team_id`, `match_id`, `gw`, `xg` (expected goals, open play plus
     penalties), `xa` (expected FPL assists), `xp_goals`, `xp_assists`. Raises where
-    `team_goals` does, and `AttackError` (module docstring).
+    `team_goals` does, and `AttackError` (module docstring). Its minutes are
+    `player_minutes`', blended with the same last season (`load_last_season`).
     """
     cfg, pipe = model_config(), pipeline_config()
     prem, scoring = pipe["premier_league_tag"], load_config(SCORING_CONFIG)
@@ -317,8 +319,11 @@ def attack(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
     history = load_history(season, as_of_gw, mode)
     team_goals = team_goals_from_history(history, EloSettings.from_config(cfg), goals_s,
                                          penalty_prior(cfg), prem)
-    minutes = minutes_from_tables(history[-1].tables, as_of_gw,
-                                  MinutesSettings.from_config(cfg, scoring), prem)
+    minutes_s = MinutesSettings.from_config(cfg, scoring)
+    last = load_last_season(season, minutes_s.long_minutes, minutes_s.prior_strength,
+                            float(cfg["attack"]["penalty_xg"]))
+    minutes = minutes_from_tables(history[-1].tables, as_of_gw, minutes_s, prem,
+                                  None if last is None else last.minutes)
     out = attack_from_history(history, minutes, team_goals, AttackSettings.from_config(cfg),
                               rules_from, goals_s.pool_seasons, scoring, prem)
     log.info("attack %s as-of %d (%s): %d rows, xg %.2f, xa %.2f", season, as_of_gw, mode,
