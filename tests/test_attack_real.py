@@ -23,6 +23,7 @@ from fpl.models.attack import (
     player_match_history,
 )
 from fpl.models.elo import model_config
+from fpl.models.last_season import LastSeason, load_last_season
 from fpl.models.team_goals import team_goals
 
 CFG = load_config(ROOT / "config" / "pipeline.yaml")
@@ -180,17 +181,42 @@ def test_2627_ratio_pools_both_seasons_under_the_current_rules() -> None:
     assert rates.assists_ratio == pytest.approx((942 + 243) / (680.05 + 176.97), rel=1e-4)
 
 
-def test_attack_uses_the_minutes_components_rows_blend_included(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """With an early-season blend (k = 6), attack's fixture returns are its core's on
-    player_minutes' rows: both blend with the same last season."""
-    read = ("2025-2026", 5, "backtest")
+BLEND_READ = ("2025-2026", 5, "backtest")
+
+
+@pytest.fixture
+def blend_on(monkeypatch: pytest.MonkeyPatch) -> tuple[dict, LastSeason]:
+    """The config with both early-season blends on (k = 6, d = 0.5) patched into minutes and
+    attack, and last season for `BLEND_READ`."""
     cfg = model_config()
     cfg["minutes"]["blend_matches"] = 6
+    cfg["attack"]["last_season_discount"] = 0.5
     for module in (minutes, attack):
         monkeypatch.setattr(module, "model_config", lambda: cfg)
+    s = minutes.MinutesSettings.from_config(cfg, load_config(minutes.SCORING_CONFIG))
+    return cfg, load_last_season(BLEND_READ[0], s.long_minutes, s.prior_strength, PENALTY_XG)
+
+
+def test_attack_shares_blend_with_the_last_season_they_load(blend_on: tuple) -> None:
+    cfg, last = blend_on
+    want = attack.shares_from_tables(load_as_of(*BLEND_READ), BLEND_READ[1],
+                                     attack.AttackSettings.from_config(cfg),
+                                     CFG["premier_league_tag"], last.attack)
+    got = attack_shares(*BLEND_READ)
+    pd.testing.assert_frame_equal(got, want)
+    assert not got.equals(attack.shares_from_tables(
+        load_as_of(*BLEND_READ), BLEND_READ[1], attack.AttackSettings.from_config(cfg),
+        CFG["premier_league_tag"]))
+
+
+def test_attack_uses_the_minutes_components_rows_and_the_blended_shares(
+        blend_on: tuple) -> None:
+    """Attack's fixture returns are its core's on player_minutes' rows with the shares
+    blended: minutes and attack blend with the same last season."""
+    cfg, last = blend_on
     want = attack.attack_from_history(
-        elo.load_history(*read), minutes.player_minutes(*read), team_goals(*read),
-        attack.AttackSettings.from_config(cfg), RULES_FROM, POOL_SEASONS,
-        load_config(minutes.SCORING_CONFIG), CFG["premier_league_tag"])
-    pd.testing.assert_frame_equal(attack.attack(*read), want)
+        elo.load_history(*BLEND_READ), minutes.player_minutes(*BLEND_READ),
+        team_goals(*BLEND_READ), attack.AttackSettings.from_config(cfg), RULES_FROM,
+        POOL_SEASONS, load_config(minutes.SCORING_CONFIG), CFG["premier_league_tag"],
+        last.attack)
+    pd.testing.assert_frame_equal(attack.attack(*BLEND_READ), want)

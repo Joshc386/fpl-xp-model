@@ -123,6 +123,12 @@ attack:
   # curve is flat there (within 0.3%). Reproduce with `python -m fpl.models.attack_tune` (grid
   # and reads in attack_tune below; the horizon is max_horizon); run `-m fpl.models.attack_tune` for the curve.
   prior_minutes: 900
+  # d, 0-1: the early-season blend (brief 6, "Horizon and aggregation"). Last season's own and
+  # on-the-pitch npxG and xA join this season's times d before the shrinkage above:
+  # share = (own + d x own last + k' x prior) / (on the pitch + d x on the pitch last + k').
+  # 0 is v1 (no blend), until `python -m fpl.models.attack_tune` sets it
+  # (docs/plans/early-season-blend.md).
+  last_season_discount: 0
   # The first season of the current FPL assist rules (brief 6.3, task 7b). The assists ratio
   # (Σ fact_player_gw.fpl_assists / Σ fact_player_match.xa) pools only this season and later:
   # 2025/26 changed the rules and 2026/27 did not (docs/decisions.md, 2026-12-05).
@@ -144,9 +150,12 @@ minutes_tune:
   early_as_of_gameweeks: [1, 5]   # also logged alone (docs/plans/early-season-blend.md)
   blend_matches_grid: [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30]
 
-# The attack prior-strength tuner (task 7c; models/attack_tune.py, logs only): the rule above
-# attack.prior_minutes, run by `python -m fpl.models.attack_tune`.
+# The attack tuner (task 7c and early-season blend phase 4; models/attack_tune.py, logs only):
+# the rules above attack.last_season_discount and attack.prior_minutes, run by
+# `python -m fpl.models.attack_tune`.
 attack_tune:
   season: "2025-2026"         # never 2026/27: it is the holdout
   as_of_gameweeks: [1, 37]    # inclusive backtest reads; each predicts the next max_horizon GWs
+  early_as_of_gameweeks: [1, 5]   # the discount's curve is also logged for these alone
+  last_season_discount_grid: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
   prior_minutes_grid: [0, 45, 90, 180, 270, 360, 450, 540, 720, 900, 1350, 1800, 2700, 5400]

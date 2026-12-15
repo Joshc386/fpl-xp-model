@@ -56,7 +56,7 @@ from fpl.features import load_as_of
 from fpl.ingest import load_config
 from fpl.models.attack_history import _ratio, player_match_history
 from fpl.models.elo import EloSettings, SeasonRead, load_history, model_config, pipeline_config
-from fpl.models.last_season import load_last_season
+from fpl.models.last_season import LastSeason, load_last_season
 from fpl.models.minutes import SCORING_CONFIG, MinutesSettings, minutes_from_tables
 from fpl.models.team_goals import GoalsSettings, team_goals_from_history
 from fpl.models.team_penalties import penalty_prior
@@ -91,13 +91,19 @@ class AttackSettings:
     penalty_xg: float
     prior_minutes: float
     assists_prior_xa: float
+    last_season_discount: float
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.last_season_discount <= 1:
+            raise AttackError(f"attack.last_season_discount must be in [0, 1], got "
+                              f"{self.last_season_discount}")
 
     @classmethod
     def from_config(cls, cfg: dict) -> AttackSettings:
         """The settings in `cfg["attack"]` (the parsed config/model.yaml)."""
         a = cfg["attack"]
         return cls(float(a["penalty_xg"]), float(a["prior_minutes"]),
-                   float(a["assists_prior_xa"]))
+                   float(a["assists_prior_xa"]), float(a["last_season_discount"]))
 
 
 def _shrink(own: pd.Series, on: pd.Series, k: pd.Series, prior: pd.Series) -> np.ndarray:
@@ -105,21 +111,30 @@ def _shrink(own: pd.Series, on: pd.Series, k: pd.Series, prior: pd.Series) -> np
     return _ratio(own + k * prior, on + k, prior)
 
 
-def shrunk_shares(history: pd.DataFrame, players: pd.DataFrame,
-                  prior_minutes: float) -> pd.DataFrame:
+def shrunk_shares(history: pd.DataFrame, players: pd.DataFrame, prior_minutes: float, *,
+                  last: pd.DataFrame | None = None, discount: float = 0.0) -> pd.DataFrame:
     """Each `players` row's shrunk npxG and xA shares from `player_match_history` rows.
 
-    `players` holds `player_id`, `team_id` (his current club) and `position`. A history row of
-    a player not in `players` feeds nothing (his position is unknown). Returns `players` with
-    `minutes`, `npxg`, `team_npxg_on`, `npxg_share`, `xa`, `team_xa_on`, `xa_share`.
+    `players` holds `player_id`, `team_id` (his current club) and `position`, and
+    `player_code` when `last` is given. A history row of a player not in `players` feeds
+    nothing (his position is unknown). The early-season blend: `last` holds last season's own
+    and on-the-pitch npxG and xA per player_code (`LastSeason.attack`), which join his own
+    and on-the-pitch sums times `discount` before the shrinkage; the club-position prior and
+    k stay this season's, and a player not in `last` keeps v1's share (as does everyone at a
+    discount of 0). Returns `players` with this season's `minutes`, `npxg`, `team_npxg_on`,
+    `xa`, `team_xa_on`, and `npxg_share`, `xa_share`.
     """
-    players = players[["player_id", "team_id", "position"]].reset_index(drop=True)
     hist = history.merge(players[["player_id", "position"]], on="player_id")
     sums = ["minutes", "npxg", "team_npxg_on", "xa", "team_xa_on"]
     own = hist.groupby("player_id")[sums].sum()
-    out = players.join(own, on="player_id")
+    out = players[["player_id", "team_id", "position"]].reset_index(drop=True).join(
+        own, on="player_id")
     out[sums] = out[sums].fillna(0)
     out["minutes"] = out.minutes.astype("int64")
+    pooled = out[sums[1:]]
+    if last is not None:
+        prev = last[sums[1:]].reindex(players.player_code.to_numpy()).fillna(0.0)
+        pooled = pooled + discount * prev.to_numpy()
     matches = history.drop_duplicates(["match_id", "team_id"])
     group = hist.groupby(["team_id", "position"])
     league = hist.groupby("position")
@@ -137,15 +152,19 @@ def shrunk_shares(history: pd.DataFrame, players: pd.DataFrame,
         lg_prior = pd.Series(pos_keys.get_level_values("position")).map(lg_share).fillna(0.0)
         k = prior_minutes * team_ids.map(per_min).fillna(overall)
         prior = _shrink(grp[own_col].to_numpy(), grp[on_col].to_numpy(), k, lg_prior)
-        out[f"{name}_share"] = _shrink(out[own_col], out[on_col], k, prior)
+        out[f"{name}_share"] = _shrink(pooled[own_col], pooled[on_col], k, prior)
     return out[OUT_COLUMNS]
 
 
 def shares_from_tables(tables: dict[str, pd.DataFrame], as_of_gw: int,
-                       settings: AttackSettings, prem_tag: str) -> pd.DataFrame:
-    """The pure core of `attack_shares`: its rows from one `load_as_of` read."""
+                       settings: AttackSettings, prem_tag: str,
+                       last: pd.DataFrame | None = None) -> pd.DataFrame:
+    """The pure core of `attack_shares`: its rows from one `load_as_of` read, blended with
+    last season's sums per player_code (`last`, `LastSeason.attack`; None for no last season)
+    at `settings.last_season_discount`."""
     history = player_match_history(tables, as_of_gw, prem_tag, settings.penalty_xg)
-    out = shrunk_shares(history, tables["dim_player"], settings.prior_minutes)
+    out = shrunk_shares(history, tables["dim_player"], settings.prior_minutes, last=last,
+                        discount=settings.last_season_discount)
     return out.sort_values("player_id").reset_index(drop=True)
 
 
@@ -155,11 +174,15 @@ def attack_shares(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
 
     `mode` goes to `load_as_of`. One row per player: `player_id`, `team_id`, `position`,
     `minutes`, `npxg`, `team_npxg_on`, `npxg_share`, `xa`, `team_xa_on`, `xa_share` (the
-    sums are over his season to date; a player with no minutes takes his prior).
+    sums are over his season to date; a player with no minutes takes his prior). The shares
+    blend in last season (`load_last_season`; none for the first configured season).
     """
-    settings = AttackSettings.from_config(model_config())
+    cfg = model_config()
+    settings = AttackSettings.from_config(cfg)
+    last = last_season_for(season, cfg)
     out = shares_from_tables(load_as_of(season, as_of_gw, mode), as_of_gw, settings,
-                             pipeline_config()["premier_league_tag"])
+                             pipeline_config()["premier_league_tag"],
+                             None if last is None else last.attack)
     log.info("attack shares %s as-of %d (%s): %d players", season, as_of_gw, mode, len(out))
     return out
 
@@ -284,11 +307,13 @@ def fixture_returns(minutes: pd.DataFrame, team_goals: pd.DataFrame, players: pd
 
 def attack_from_history(history: Sequence[SeasonRead], minutes: pd.DataFrame,
                         team_goals: pd.DataFrame, settings: AttackSettings, rules_from: str,
-                        pool_seasons: int, scoring: dict, prem_tag: str) -> pd.DataFrame:
-    """The pure core of `attack`: the shares from the last read, the league rates from all
-    of `history`, and the fixture returns for the `minutes` rows."""
+                        pool_seasons: int, scoring: dict, prem_tag: str,
+                        last: pd.DataFrame | None = None) -> pd.DataFrame:
+    """The pure core of `attack`: the shares from the last read (blended with `last`, as in
+    `shares_from_tables`), the league rates from all of `history`, and the fixture returns
+    for the `minutes` rows."""
     current = history[-1]
-    shares = shares_from_tables(current.tables, current.as_of_gw, settings, prem_tag)
+    shares = shares_from_tables(current.tables, current.as_of_gw, settings, prem_tag, last)
     players = shares.merge(current.tables["dim_player"][["player_id", "pen_order"]],
                            on="player_id", how="left")
     rates = league_rates(history, pool_seasons, rules_from, prem_tag)
@@ -300,6 +325,14 @@ def attack_from_history(history: Sequence[SeasonRead], minutes: pd.DataFrame,
     return fixture_returns(minutes, team_goals, players, rates, by_pos, scoring)
 
 
+def last_season_for(season: str, cfg: dict) -> LastSeason | None:
+    """`load_last_season` for `season` with the minutes settings of `cfg` (the parsed
+    config/model.yaml), as `player_minutes` calls it; None for the first configured season."""
+    m = MinutesSettings.from_config(cfg, load_config(SCORING_CONFIG))
+    return load_last_season(season, m.long_minutes, m.prior_strength,
+                            float(cfg["attack"]["penalty_xg"]))
+
+
 def attack(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
     """The attack hand-off for `season`'s next `max_horizon` gameweeks after `as_of_gw`
     (brief 6.3; docs/data_contract.md, "Component hand-offs").
@@ -308,7 +341,8 @@ def attack(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
     `player_id`, `team_id`, `match_id`, `gw`, `xg` (expected goals, open play plus
     penalties), `xa` (expected FPL assists), `xp_goals`, `xp_assists`. Raises where
     `team_goals` does, and `AttackError` (module docstring). Its minutes are
-    `player_minutes`', blended with the same last season (`load_last_season`).
+    `player_minutes`', and its shares `attack_shares`', both blended with the same last
+    season (`load_last_season`).
     """
     cfg, pipe = model_config(), pipeline_config()
     prem, scoring = pipe["premier_league_tag"], load_config(SCORING_CONFIG)
@@ -319,13 +353,13 @@ def attack(season: str, as_of_gw: int, mode: str) -> pd.DataFrame:
     history = load_history(season, as_of_gw, mode)
     team_goals = team_goals_from_history(history, EloSettings.from_config(cfg), goals_s,
                                          penalty_prior(cfg), prem)
-    minutes_s = MinutesSettings.from_config(cfg, scoring)
-    last = load_last_season(season, minutes_s.long_minutes, minutes_s.prior_strength,
-                            float(cfg["attack"]["penalty_xg"]))
-    minutes = minutes_from_tables(history[-1].tables, as_of_gw, minutes_s, prem,
+    last = last_season_for(season, cfg)
+    minutes = minutes_from_tables(history[-1].tables, as_of_gw,
+                                  MinutesSettings.from_config(cfg, scoring), prem,
                                   None if last is None else last.minutes)
     out = attack_from_history(history, minutes, team_goals, AttackSettings.from_config(cfg),
-                              rules_from, goals_s.pool_seasons, scoring, prem)
+                              rules_from, goals_s.pool_seasons, scoring, prem,
+                              None if last is None else last.attack)
     log.info("attack %s as-of %d (%s): %d rows, xg %.2f, xa %.2f", season, as_of_gw, mode,
              len(out), out.xg.sum(), out.xa.sum())
     return out
