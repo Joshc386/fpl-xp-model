@@ -167,8 +167,10 @@ spells:
   max_fpl_minutes_mismatch: {share: 0.002, always_allowed: 5}
   # Real: 0 and 8 of 3,084 (players with no playermatchstats row at all).
   max_fpl_minutes_without_spell: {share: 0.005, always_allowed: 5}
-  # Real: 5 of 760 sides with 12 starters in 2025/26 and 4 of 200 with 10 in 2026/27.
-  max_starters_not_11: {share: 0.03, always_allowed: 5}
+  # Real: 5 of 760 sides with 12 starters in 2025/26 and 4 of 200 with 10 in 2026/27; 10 of 308
+  # with 10 at upstream bf1824c, all from players with no playermatchstats rows (known_gaps.md).
+  # Temporarily 0.05 (was 0.03, docs/decisions.md 2026-12-20) until that gap is filled; then 0.03.
+  max_starters_not_11: {share: 0.05, always_allowed: 5}
   # Real: 4 of 9,504 shots in 2025/26 and 0 of 2,405 in 2026/27.
   max_shooter_off_pitch: {share: 0.001, always_allowed: 5}
 
