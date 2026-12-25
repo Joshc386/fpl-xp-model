@@ -1,8 +1,9 @@
 # Plan: fill the missing player-match rows
 
-Status: approved by Josh on 2026-12-25, with all three recommendations below taken. Follows docs/decisions.md 2026-12-20, which raised `spells.max_starters_not_11` to
-5% until this gap is fixed. Accepted gap: `docs/known_gaps.md`, "Players with no per-match
-rows".
+Status: built on 2026-12-25; Josh took all three recommendations below. Follows
+docs/decisions.md 2026-12-20, which raised `spells.max_starters_not_11` to 5% until this gap was
+fixed. What remains is in `docs/known_gaps.md`, "Players with no per-match rows, in a double
+gameweek".
 
 **Goal:** when upstream's `playermatchstats` has no row for a player FPL says played, build his
 `fact_player_match` row and his spell from FPL's per-gameweek figures.
