@@ -25,7 +25,7 @@ def frame(table: str, rows: list[dict]) -> pd.DataFrame:
         elif kind == "float":
             df[col] = df[col].astype("float64")
         elif kind == "bool":
-            df[col] = df[col].fillna(False).astype("bool")
+            df[col] = df[col].eq(True).astype("bool")  # left out is False
     return df
 
 

@@ -167,6 +167,10 @@ spells:
   max_fpl_minutes_mismatch: {share: 0.002, always_allowed: 5}
   # Real: 0 and 8 of 3,084 (players with no playermatchstats row at all).
   max_fpl_minutes_without_spell: {share: 0.005, always_allowed: 5}
+  # Rows built from FPL's gameweek figures because upstream has none (brief data rule 17), as a
+  # share of the player-gameweeks with FPL minutes. Real: 0 in 2025/26 and 17 of 4,936 in 2026/27
+  # at upstream 7d8f6d2. Over the cap, playermatchstats itself is likely broken.
+  max_filled_from_fpl: {share: 0.01, always_allowed: 5}
   # Real: 5 of 760 sides with 12 starters in 2025/26 and 4 of 200 with 10 in 2026/27; 10 of 308
   # with 10 at upstream bf1824c, all from players with no playermatchstats rows (known_gaps.md).
   # Temporarily 0.05 (was 0.03, docs/decisions.md 2026-12-20) until that gap is filled; then 0.03.

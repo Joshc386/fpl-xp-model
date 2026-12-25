@@ -14,6 +14,7 @@ import pandas as pd
 
 from fpl.complete import complete_matches
 from fpl.corrections import apply_score_corrections
+from fpl.fill_rows import fill_missing_rows
 from fpl.frames import (
     CleanError,
     JoinError,
@@ -30,13 +31,15 @@ from fpl.schema import PROCESSED_SCHEMA, fill_sources
 from fpl.shots import build_fact_shot
 from fpl.spells import build_spells
 from fpl.validate import ValidationError, check_rule15_guards
-from fpl.validate_spells import check_shots_and_spells
+from fpl.validate_spells import FILLED, check_shots_and_spells
 from fpl.validate_tables import check_drops, check_rows_per_match
 
 log = logging.getLogger(__name__)
 
 # The counts of check_shots_and_spells that belong to fact_shot's reconciliation lines.
 SHOT_COUNTS = ("shooter_off_pitch", "shooter_no_minutes")
+# The counts FPL gives only as a sum: null on the rows filled from FPL, so nullable integers.
+UNSPLIT_COUNTS = ("interceptions", "clearances", "blocks")
 
 
 @dataclass
@@ -222,7 +225,9 @@ def _shape_player_match(
     for col, src in sources.items():
         out[col] = df[src].fillna(0) if col in fill_columns else df[src]
         if col not in ("xg", "xa"):
-            out[col] = to_int(out[col], col)
+            out[col] = to_int(out[col], col)  # an upstream row has no null count
+    out["from_fpl"] = False
+    out = out.astype(dict.fromkeys(UNSPLIT_COUNTS, "Int64"))
     return out[[c for c, _, _ in PROCESSED_SCHEMA["fact_player_match"]]]
 
 
@@ -245,8 +250,15 @@ def build_season(raw: RawSeason, cfg: dict) -> BuiltSeason:
     pgw, d_gw = build_fact_player_gw(
         raw.player_gameweek_stats, raw.players, raw.matches, raw.teams, raw.season, prem
     )
-    shot, d_shot, c_shot = build_fact_shot(raw.shots, fixture, pmatch, prem)
     spell, d_spell = build_spells(pmatch, fixture, raw, scfg, cfg)
+    filled, filled_spell = fill_missing_rows(
+        raw.playermatchstats, raw.player_gameweek_stats, raw.shots, fixture, pgw, prem)
+    if len(filled):
+        log.info("%s: %d player-match rows filled from FPL, players %s", raw.season, len(filled),
+                 sorted(set(filled.player_id)))
+        pmatch = pd.concat([pmatch, filled], ignore_index=True)
+        spell = pd.concat([spell, filled_spell], ignore_index=True)
+    shot, d_shot, c_shot = build_fact_shot(raw.shots, fixture, pmatch, prem)
     tables = {"dim_player": dim_player, "dim_team": dim_team, "fact_fixture": fixture,
               "fact_player_match": pmatch, "fact_player_gw": pgw, "fact_shot": shot,
               "fact_player_spell": spell}
@@ -262,12 +274,13 @@ def build_season(raw: RawSeason, cfg: dict) -> BuiltSeason:
     rec.add("dim_team", len(raw.teams), {}, len(dim_team))
     rec.add("dim_player", len(snapshot), d_pl, len(dim_player))
     rec.add("fact_fixture", len(raw.matches), d_fix, len(fixture), info)
-    rec.add("fact_player_match", len(raw.playermatchstats), d_pm, len(pmatch))
+    rec.add("fact_player_match", len(raw.playermatchstats), d_pm, len(pmatch),
+            added={FILLED: c_spell[FILLED]})
     rec.add("fact_player_gw", len(raw.player_gameweek_stats), d_gw, len(pgw))
     rec.add("fact_shot", len(raw.shots), d_shot, len(shot),
             {**c_shot, **{k: c_spell[k] for k in SHOT_COUNTS}})
     rec.add("fact_player_spell", len(pmatch), d_spell, len(spell),
-            {k: v for k, v in c_spell.items() if k not in SHOT_COUNTS})
+            {k: v for k, v in c_spell.items() if k not in (*SHOT_COUNTS, FILLED)})
     log.info("%s: built %s", raw.season, {k: len(v) for k, v in tables.items()})
     problems = check_drops(rec.frame(), cfg["validation"]) + check_rows_per_match(
         tables, cfg["validation"]

@@ -13,7 +13,8 @@ from shot_tables import frame, mini
 
 ZERO = {"share": 0.0, "always_allowed": 0}
 CAPPED = ("max_repaired", "max_fpl_minutes_mismatch", "max_fpl_minutes_without_spell",
-          "max_starters_not_11", "max_shooter_off_pitch")  # shooter_no_minutes shares the last
+          "max_starters_not_11", "max_filled_from_fpl",
+          "max_shooter_off_pitch")  # shooter_no_minutes shares the last
 
 
 @pytest.fixture
@@ -35,7 +36,7 @@ def test_the_consistent_league_passes_with_every_count_zero(strict: dict) -> Non
     assert counts == {
         "spell_repaired": 0, "fpl_minutes_mismatch": 0, "fpl_minutes_without_spell": 0,
         "starters_over_11": 0, "starters_under_11": 0, "shooter_off_pitch": 0,
-        "shooter_no_minutes": 0,
+        "shooter_no_minutes": 0, "filled_from_fpl": 0,
     }
 
 

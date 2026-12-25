@@ -47,7 +47,7 @@ def test_nullable_columns_are_the_contract_ones_plus_the_proposed_dim_player_one
         "home_team_id", "away_team_id", "home_upstream_elo", "away_upstream_elo",
         "home_xg", "away_xg", "home_npxg", "away_npxg", "home_goals", "away_goals",
     }
-    assert nullable["fact_player_match"] == set()
+    assert nullable["fact_player_match"] == {"interceptions", "clearances", "blocks"}
     assert nullable["dim_team"] == {"upstream_elo"}
     assert nullable["fact_player_gw"] == {"team_id"}
     assert nullable["fact_shot"] == {"player_id", "added_time"}

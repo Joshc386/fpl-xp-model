@@ -132,6 +132,26 @@ def test_fact_player_gw_goals_and_assists_are_fpls_own_on_the_real_data(built: d
     assert old.tables["fact_player_gw"].fpl_assists.sum() == premier(old, "assists") == 942
 
 
+def test_the_missing_player_match_rows_are_filled_from_fpl(built: dict) -> None:
+    """Upstream has no row for Mfuni (656), Tutierov (668) or J.Angulo (651) in 2026/27; 2025/26
+    lacks none (docs/decisions.md, 2026-12-25). If upstream adds them, they stop being filled."""
+    assert not built["2025-2026"][1].tables["fact_player_match"].from_fpl.any()
+    raw, b = built["2026-2027"]
+    pm = b.tables["fact_player_match"]
+    filled = pm[pm.from_fpl]
+    assert rec(b, "fact_player_match", "added", "filled_from_fpl") == len(filled)
+    assert filled.merge(raw.playermatchstats, on=["player_id", "match_id"]).empty
+    unsplit = ["interceptions", "clearances", "blocks"]
+    assert pm.loc[~pm.from_fpl, unsplit].notna().all(axis=None)
+    fx, gw = b.tables["fact_fixture"], b.tables["fact_player_gw"]
+    got = filled.merge(fx[["match_id", "gw"]], on="match_id").merge(
+        gw[["player_id", "gw", "minutes", "fpl_goals"]], on=["player_id", "gw"])
+    assert len(got) == len(filled)
+    assert (got.minutes_x == got.minutes_y).all() and (got.goals == got.fpl_goals).all()
+    assert rec(b, "fact_player_spell", "info", "starters_under_11") == 0
+    assert rec(b, "fact_player_spell", "info", "starters_over_11") == 0
+
+
 def premier(b: BuiltSeason, col: str) -> int:
     """The sum of a fact_player_match column over Premier League matches."""
     pm = b.tables["fact_player_match"].merge(

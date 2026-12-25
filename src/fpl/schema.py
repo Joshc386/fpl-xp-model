@@ -71,6 +71,8 @@ RAW_SCHEMA: dict[str, dict[str, list[str]]] = {
             "clearances_blocks_interceptions", "recoveries", "defensive_contribution", "now_cost",
             "selected_by_percent",
             "transfers_in_event", "transfers_out_event",
+            # Only for the fact_player_match rows filled from FPL (fpl.fill_rows).
+            "expected_goals", "expected_assists", "saves", "penalties_missed",
         ],
     },
 }
@@ -115,8 +117,9 @@ PROCESSED_SCHEMA: dict[str, list[Col]] = {
         ("minutes", "int", False), ("goals", "int", False), ("assists", "int", False),
         ("xg", "float", False), ("xa", "float", False), ("pens_scored", "int", False),
         ("pens_missed", "int", False), ("tackles", "int", False),
-        ("interceptions", "int", False), ("clearances", "int", False), ("blocks", "int", False),
-        ("recoveries", "int", False), ("saves", "int", False),
+        # Null only on rows filled from FPL (`from_fpl`), which gives just their sum.
+        ("interceptions", "int", True), ("clearances", "int", True), ("blocks", "int", True),
+        ("recoveries", "int", False), ("saves", "int", False), ("from_fpl", "bool", False),
     ],
     "fact_player_gw": [
         ("player_id", "int", False), ("team_id", "int", True), ("season", "str", False),
@@ -152,7 +155,9 @@ def _cols(table: str, keep: list[str] | None = None, drop: tuple[str, ...] = ())
 
 # The prior-season tables (docs/data_contract.md, "Prior seasons"): the season tables' columns
 # that 2024/25 has, plus dim_player.first_gw and fact_player_match.started.
-_PM = PROCESSED_SCHEMA["fact_player_match"]
+# No 2024/25 row is filled from FPL, so there is no `from_fpl` and no null count.
+_PM = [(c, kind, False) for c, kind, _ in PROCESSED_SCHEMA["fact_player_match"]
+       if c != "from_fpl"]
 PRIOR_SCHEMA: dict[str, list[Col]] = {
     "dim_team": _cols("dim_team", drop=("upstream_elo",)),
     "dim_player": _cols("dim_player",
