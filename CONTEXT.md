@@ -140,7 +140,7 @@ Unless stated, every metric covers **season to date**: the current season's fini
 
 **PPG**: total points ÷ appearances, matching FPL's own figure.
 
-**xG90 / xA90**: Σ xG (or xA) ÷ Σ minutes × 90, using the model's match-data xG and xA, not FPL's `expected_goals`. Minutes are `minutes_played` in the same complete matches as the xG, so a match whose xG isn't loaded counts in neither. 0 when minutes are 0.
+**xG90 / xA90**: Σ xG (or xA) ÷ Σ minutes × 90, using the model's match-data xG and xA, not FPL's `expected_goals`, except in match rows filled from FPL because upstream has none (brief data rule 17). Minutes are `minutes_played` in the same complete matches as the xG, so a match whose xG isn't loaded counts in neither. 0 when minutes are 0.
 
 **DC90**: Σ FPL defensive-contribution count ÷ Σ minutes × 90. The count is CBIT for defenders and CBIRT for midfielders and forwards; goalkeepers are always 0. 0 when minutes are 0.
 

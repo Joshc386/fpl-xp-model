@@ -1,7 +1,6 @@
 # Plan: fill the missing player-match rows
 
-Status: draft for Josh, 2026-12-25. Nothing is built, and the contract, brief and config are
-unchanged. Follows docs/decisions.md 2026-12-20, which raised `spells.max_starters_not_11` to
+Status: approved by Josh on 2026-12-25, with all three recommendations below taken. Follows docs/decisions.md 2026-12-20, which raised `spells.max_starters_not_11` to
 5% until this gap is fixed. Accepted gap: `docs/known_gaps.md`, "Players with no per-match
 rows".
 
@@ -68,7 +67,7 @@ is reduced to what remains.
    player-gameweeks with minutes, at least 5 (17 of 4,936 is 0.34%). Without the cap, a broken
    `playermatchstats` would be papered over, which `fpl_minutes_without_spell` catches today.
 
-## For Josh to decide
+## Decided by Josh (2026-12-25, as recommended)
 
 1. **xG source: FPL's `expected_goals`** (recommended), not the player's shots as the 2026-12-20
    entry proposed. This makes an exception to 2026-11-09 point 7 ("xG and xA come from upstream

@@ -23,7 +23,7 @@ so a table never mixes seasons.
 | `dim_player` | Player, current season | `player_id`, `player_code`, `web_name`, `team_id`, `position`, `price_tenths`, `status`, `chance_next`, `news`, `selected_pct`, `pen_order`, `fk_order`, `corner_order`, `ep_next`, `price_change_start_tenths`, `price_change_gw_tenths`, `transfers_in_gw`, `transfers_out_gw` |
 | `dim_team` | Team | `team_id`, `team_code`, `name`, `short_name`, `upstream_elo` |
 | `fact_fixture` | Match, all competitions | `match_id`, `season`, `gw`, `kickoff_utc`, `tournament`, `home_team_id`, `away_team_id`, `home_upstream_elo`, `away_upstream_elo`, `finished`, `stats_complete`, `home_xg`, `away_xg`, `home_npxg`, `away_npxg`, `home_goals`, `away_goals` |
-| `fact_player_match` | Player × match | `player_id`, `team_id`, `match_id`, `minutes`, `goals`, `assists`, `xg`, `xa`, `pens_scored`, `pens_missed`, `tackles`, `interceptions`, `clearances`, `blocks`, `recoveries`, `saves` |
+| `fact_player_match` | Player × match | `player_id`, `team_id`, `match_id`, `minutes`, `goals`, `assists`, `xg`, `xa`, `pens_scored`, `pens_missed`, `tackles`, `interceptions`, `clearances`, `blocks`, `recoveries`, `saves`, `from_fpl` |
 | `fact_player_gw` | Player × gameweek | `player_id`, `team_id`, `season`, `gw`, `points`, `minutes`, `starts`, `bonus`, `bps`, `fpl_goals`, `fpl_assists`, `yellow`, `red`, `own_goals`, `goals_conceded`, `tackles`, `cbi`, `recoveries`, `defensive_contribution`, `price_tenths`, `selected_pct`, `transfers_in`, `transfers_out` |
 | `fact_shot` | Shot, Premier League complete matches | `match_id`, `shot_index`, `team_id`, `player_id`, `minute`, `added_time`, `clock`, `situation`, `outcome`, `xg`, `is_penalty`, `is_own_goal` |
 | `fact_player_spell` | Player × Premier League complete match, minutes > 0 | `player_id`, `team_id`, `match_id`, `spell_start`, `spell_end`, `spell_repaired` |
@@ -147,6 +147,22 @@ Brief section 4 lists the data rules.
   `pens_missed`, `tackles`, `interceptions`, `clearances`, `blocks`,
   `recoveries` and `saves` are filled with 0. This includes 0-minute rows
   (unused substitutes), which are kept.
+- **`fact_player_match` rows filled from FPL** (`from_fpl` true; brief data rule 17, decided
+  2026-12-25): upstream has no `playermatchstats` row at all for a few players FPL says played.
+  - **Who:** a player with `minutes` > 0 in a `fact_player_gw` row, whose club has exactly one
+    Premier League fixture that gameweek, where that match is complete and he has no
+    `playermatchstats` row in any Premier League match of the gameweek. So an upstream row
+    always wins, even one the build drops (`club_not_in_match`, say). `team_id` is the
+    `fact_player_gw` row's.
+  - **Values:** `minutes`, `goals` (`fpl_goals`), `assists` (`fpl_assists`), `tackles` and
+    `recoveries` from `fact_player_gw`; `xg`, `xa`, `saves` and `pens_missed` from
+    `player_gameweek_stats` (`expected_goals`, `expected_assists`, `saves`,
+    `penalties_missed`); `pens_scored` is his goals from penalties in `shots.csv`.
+  - `interceptions`, `clearances` and `blocks` are null on these rows and only there: FPL gives
+    only their sum (`fact_player_gw.cbi`).
+  - A double gameweek is never filled, because FPL gives one total for both matches.
+  - Counted in the reconciliation as `filled_from_fpl` (line `added`) and capped (`spells.max_filled_from_fpl`), so a broken
+    `playermatchstats` still fails the run.
 - **Goals conceded:** upstream's `team_goals_conceded` and goalkeeper-only
   `goals_conceded` in `playermatchstats` aren't used. `team_goals_conceded`
   is the whole-match figure for unused substitutes and for most 2025/26
@@ -258,6 +274,10 @@ Brief section 4 lists the data rules.
       2026-11-24).
   - **Limit:** in 2026/27, a player substituted in stoppage time counts as
     on until the whistle.
+  - **A row filled from FPL** (`from_fpl`, either season) takes its spell from FPL's `starts`
+    and `minutes`: a starter from 0 to `minutes`, or to the whistle (null) at 90; a substitute
+    from 90 − `minutes` to the whistle. `spell_repaired` is false. A substitute later taken off
+    or sent off gets a spell of the right length in the wrong place (decided 2026-12-25).
 - **Checks on `fact_shot` and `fact_player_spell`:** in two groups, so that
   the validator's perturbation test, which corrupts `matches.csv` and
   `fixtures.csv`, still works.
@@ -269,7 +289,8 @@ Brief section 4 lists the data rules.
       substitute;
     - counted by reason and capped per season: spells against
       `minutes_played` (the repair), spells against FPL gameweek minutes,
-      FPL minutes without a spell, 11 starters per club per match, and
+      FPL minutes without a spell, rows filled from FPL (against the
+      player-gameweeks with FPL minutes), 11 starters per club per match, and
       shooters off the pitch at their shot or with a 0-minute player-match
       row (`shooter_off_pitch` and `shooter_no_minutes`, under one cap).
   - **At pipeline build only** (`run_pipeline` on the real checkout, never
@@ -441,6 +462,8 @@ CSV in `outputs/`, committed, read by Excel.
     isn't on that order.
   - `fact_player_gw`: `team_id` may be null for a player missing from that
     gameweek's snapshot.
+  - `fact_player_match`: `interceptions`, `clearances` and `blocks` may be null, only where
+    `from_fpl` is true.
   - `fact_shot`: `player_id` may be null (blank upstream, or an own goal),
     and so may `added_time`.
   - `fact_player_spell`: `spell_end` may be null (on at the final whistle).
