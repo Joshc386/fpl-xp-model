@@ -159,7 +159,8 @@ def _pgs_rows(gw: int) -> list[dict]:
             "tackles": 1, "clearances_blocks_interceptions": 1, "recoveries": 1,
             "defensive_contribution": 1, "now_cost": (50 + p + gw) / 10,
             "selected_by_percent": 1.5 + p / 10, "transfers_in_event": 10 * gw + p,
-            "transfers_out_event": p,
+            "transfers_out_event": p, "expected_goals": 0.1 * len(played),
+            "expected_assists": 0.05 * len(played), "saves": 0, "penalties_missed": 0,
         })
     return rows
 

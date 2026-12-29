@@ -18,6 +18,7 @@ from fpl.frames import checked_merge
 from fpl.spells import minutes_inside_90, on_pitch
 
 STARTERS = 11
+FILLED = "filled_from_fpl"
 
 
 def _cap(rule: dict, n: int) -> float:
@@ -175,6 +176,7 @@ def check_shots_and_spells(
         "starters_over_11": over, "starters_under_11": under,
         "shooter_off_pitch": _shooters_off_pitch(shot, spell),
         "shooter_no_minutes": _shooters_without_minutes(shot, tables["fact_player_match"]),
+        FILLED: int(tables["fact_player_match"].from_fpl.sum()),
     }
     problems += _over("fact_player_spell: spell_repaired", counts["spell_repaired"], len(spell),
                       rules["max_repaired"])
@@ -182,6 +184,8 @@ def check_shots_and_spells(
                          ("fpl_minutes_without_spell", "max_fpl_minutes_without_spell")):
         problems += _over(f"player-gameweeks: {reason}", counts[reason], rows[reason],
                           rules[rule])
+    problems += _over(f"fact_player_match: {FILLED}", counts[FILLED],
+                      rows["fpl_minutes_without_spell"], rules["max_filled_from_fpl"])
     problems += _over("clubs per match: starters_over_11 + starters_under_11", over + under,
                       sides, rules["max_starters_not_11"])
     for reason in ("shooter_off_pitch", "shooter_no_minutes"):  # one cap for both

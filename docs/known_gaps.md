@@ -162,19 +162,16 @@ When a gap is fixed, delete its entry and log the fix in `docs/decisions.md`.
     cup rotation data is lost. Premier League xG and xA are unaffected.
   - **Idea:** the same as for cup appearances: look the player up in later
     snapshots up to the as-of gameweek.
-- **Players with no per-match rows** (2026-11-17).
-  - **Gap:** at upstream `ac8be9c`, Mfuni, J.Angulo and Tutierov are in each
-    gameweek's snapshot, but `playermatchstats` has no row for them in 8 of
-    their Premier League player-gameweeks with minutes (Mfuni 5, J.Angulo 1,
-    Tutierov 2). For example, Mfuni's 86th-minute goal in Coventry 4–1
-    Newcastle (2026/27 GW6) is in `shots.csv` but not in
-    `fact_player_match`.
-  - **Effect:** their per-match minutes, goals, xG and xA are missing, so
-    their xG90, xA90 and DC90 can read wrong. FPL's per-gameweek minutes and
-    points for them are complete.
-  - **Idea:** check whether a later upstream commit fills the rows; if not,
-    flag such players in `players.csv` or fall back to FPL's per-gameweek
-    minutes.
+- **Players with no per-match rows, in a double gameweek** (2026-11-17; narrowed 2026-12-25).
+  - **Gap:** upstream's 2026/27 `playermatchstats` has no row for Mfuni, Tutierov or J.Angulo.
+    Single gameweeks are now filled from FPL's figures (brief data rule 17), but a double isn't,
+    because FPL gives one total for the two matches. No double has been affected yet.
+  - **Effect:** in a double, their minutes, goals, xG and xA for both matches are missing, and
+    their club can count a starter short in each (`max_starters_not_11`).
+  - **Also:** on filled rows, `interceptions`, `clearances` and `blocks` are null, and a scored
+    penalty whose shooter is blank in `shots.csv` would count as open-play xG.
+  - **Idea:** when it first happens, split FPL's totals by minutes where they fit (180 minutes
+    and 2 starts is two full matches).
 - **Per-match goals conceded** (2026-11-10).
   - **Gap:** upstream's per-match figure is unreliable, so FPL's
     per-gameweek `goals_conceded` is used.
