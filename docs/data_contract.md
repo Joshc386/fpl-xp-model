@@ -146,7 +146,11 @@ Brief section 4 lists the data rules.
   complete matches, blanks in `goals`, `assists`, `xg`, `xa`, `pens_scored`,
   `pens_missed`, `tackles`, `interceptions`, `clearances`, `blocks`,
   `recoveries` and `saves` are filled with 0. This includes 0-minute rows
-  (unused substitutes), which are kept.
+  (unused substitutes), which are kept. A blank `xg` beside `total_shots` > 0
+  fails the run unless it is a rounded zero (decided 2026-12-30): `shots.csv`
+  has exactly `total_shots` rows for the player in that match, each with an
+  xG, adding up to less than `validation.blank_xg_max_shot_xg`
+  (config/pipeline.yaml, 0.005).
 - **`fact_player_match` rows filled from FPL** (`from_fpl` true; brief data rule 17, decided
   2026-12-25): upstream has no `playermatchstats` row at all for a few players FPL says played.
   - **Who:** a player with `minutes` > 0 in a `fact_player_gw` row, whose club has exactly one
