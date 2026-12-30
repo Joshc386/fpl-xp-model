@@ -136,6 +136,9 @@ validation:
   player_gameweek_stats_rows_per_gw: [500, 1000]
   playermatchstats_rows_per_match: [10, 60]
   now_cost_m: [3.0, 20.0]                  # GBP m, as upstream publishes it
+  # A blank xG beside shots is a rounded zero, not a gap, when shots.csv lists all of the
+  # player's shots in the match and their xG adds up to less than this (brief data rule 15).
+  blank_xg_max_shot_xg: 0.005
   # fact_player_match rows dropped for a club that is not the match's (club_not_in_match) or
   # a player missing from the snapshot (player_not_in_snapshot): a mapping regression shows as
   # a jump. The cap is a share of the playermatchstats rows read, so it scales with as-of

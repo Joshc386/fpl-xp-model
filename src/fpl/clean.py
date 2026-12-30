@@ -163,6 +163,7 @@ def build_dim_player(
 def build_fact_player_match(
     pms: pd.DataFrame, matches: pd.DataFrame, players: pd.DataFrame, teams: pd.DataFrame,
     tackles_column: str, fill_columns: list[str], complete: pd.Series,
+    shots: pd.DataFrame | None = None, blank_xg_max: float = 0.0,
 ) -> tuple[pd.DataFrame, dict[str, int]]:
     """fact_player_match: complete matches only, with blanks filled per rule 15.
 
@@ -174,7 +175,7 @@ def build_fact_player_match(
     finished but not complete, when the player is missing from that snapshot, or when his
     club there is not one of the match's clubs (`club_not_in_match`, an upstream id error or
     a mapping regression). `build_season` fails when the last two exceed their caps. A row
-    for an unknown match is an error.
+    for an unknown match is an error. `shots` and `blank_xg_max` go to `check_rule15_guards`.
     """
     flags = matches[["match_id", "kickoff_time", "finished", "home_team", "away_team"]].assign(
         _complete=complete, _known=True
@@ -187,7 +188,7 @@ def build_fact_player_match(
     not_finished = ~df.finished.fillna(False).astype(bool) & ~no_kickoff
     not_complete = ~df["_complete"].astype(bool) & ~no_kickoff & ~not_finished
     df = df[~no_kickoff & ~not_finished & ~not_complete].reset_index(drop=True)
-    problems = check_rule15_guards(df, tackles_column, fill_columns)
+    problems = check_rule15_guards(df, tackles_column, fill_columns, shots, blank_xg_max)
     if problems:
         raise ValidationError(problems)
     df = checked_merge(
@@ -245,7 +246,7 @@ def build_season(raw: RawSeason, cfg: dict) -> BuiltSeason:
     dim_player, d_pl = build_dim_player(snapshot, raw.playerstats, raw.teams, cfg["position_map"])
     pmatch, d_pm = build_fact_player_match(
         raw.playermatchstats, raw.matches, raw.players, raw.teams, scfg["tackles_column"], fill,
-        complete,
+        complete, raw.shots, cfg["validation"]["blank_xg_max_shot_xg"],
     )
     pgw, d_gw = build_fact_player_gw(
         raw.player_gameweek_stats, raw.players, raw.matches, raw.teams, raw.season, prem

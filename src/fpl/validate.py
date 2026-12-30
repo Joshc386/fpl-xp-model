@@ -206,13 +206,29 @@ def check_references(raw: RawSeason, prem_tag: str) -> list[str]:
     return out
 
 
+def _rounds_to_zero(rows: pd.DataFrame, shots: pd.DataFrame | None, max_xg: float) -> pd.Series:
+    """Which playermatchstats `rows` have all their shots listed, with a total xG under `max_xg`.
+
+    Upstream leaves such an xG blank in 2026/27, where 2025/26 wrote 0.0.
+    """
+    if shots is None:
+        return pd.Series(False, index=rows.index)
+    keys = ["player_id", "match_id"]
+    listed = shots.groupby(keys).xg.agg(["size", "count", "sum"])
+    his = listed.reindex(pd.MultiIndex.from_frame(rows[keys])).set_axis(rows.index)
+    return (his["size"] == rows.total_shots) & (his["count"] == his["size"]) & (his["sum"] < max_xg)
+
+
 def check_rule15_guards(
-    pms: pd.DataFrame, tackles_column: str, fill_columns: list[str]
+    pms: pd.DataFrame, tackles_column: str, fill_columns: list[str],
+    shots: pd.DataFrame | None = None, blank_xg_max: float = 0.0,
 ) -> list[str]:
     """Brief data rule 15 guards, on playermatchstats rows of complete matches.
 
     Fails if a listed column's *source* column (tackles map to `tackles_column`) is
-    empty for the whole season, or if an xG is blank beside `total_shots` > 0.
+    empty for the whole season, or if an xG is blank beside `total_shots` > 0
+    and the raw `shots` rows don't show it to be a rounded zero (under `blank_xg_max`).
+    Without `shots`, any such blank fails.
     """
     if pms.empty:
         return []
@@ -222,7 +238,8 @@ def check_rule15_guards(
         for col in fill_columns
         if pms[sources[col]].isna().all()
     ]
-    blank = int((pms.xg.isna() & (pms.total_shots > 0)).sum())
+    beside_shots = pms[pms.xg.isna() & (pms.total_shots > 0)]
+    blank = int((~_rounds_to_zero(beside_shots, shots, blank_xg_max)).sum())
     if blank:
         out.append(f"rule 15: xg is blank in {blank} rows where total_shots > 0")
     return out
@@ -247,7 +264,9 @@ def validate_inputs(raw: RawSeason, cfg: dict, season_cfg: dict) -> None:
         done = raw.matches.match_id[complete]
         pms = raw.playermatchstats[raw.playermatchstats.match_id.isin(done)]
         fill = cfg["fill_zero_columns"]
-        problems += check_rule15_guards(pms, season_cfg["tackles_column"], fill)
+        problems += check_rule15_guards(
+            pms, season_cfg["tackles_column"], fill, raw.shots, bounds["blank_xg_max_shot_xg"]
+        )
     if problems:
         raise ValidationError([f"{raw.season}: {p}" for p in problems])
 

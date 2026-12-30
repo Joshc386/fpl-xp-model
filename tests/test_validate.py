@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from conftest import SAMPLE_DATA, SAMPLE_SEASONS, read_sample
+from fpl.clean import build_season
 from fpl.ingest import RawSeason
 from fpl.validate import (
     ValidationError,
@@ -239,6 +240,23 @@ def test_validate_inputs_fails_on_a_blank_xg_beside_shots(
     idx = pms.index[pms.match_id.isin(m.match_id[m.finished])][0]
     pms.loc[idx, ["xg", "total_shots"]] = [np.nan, 3.0]
     assert "xg is blank" in problems(raw_2627, small_cfg)
+
+
+def test_a_blank_xg_that_is_a_rounded_zero_passes_and_builds_as_zero(
+    raw_2627: RawSeason, small_cfg: dict
+) -> None:
+    pms, m = raw_2627.playermatchstats, raw_2627.matches
+    idx = pms.index[pms.match_id.isin(m.match_id[m.finished & (m.tournament == "prem")])
+                    & (pms.minutes_played > 0)][0]
+    player, match = pms.player_id[idx], pms.match_id[idx]
+    pms.loc[idx, ["xg", "total_shots"]] = [np.nan, 1.0]
+    s = raw_2627.shots
+    others = s[~((s.player_id == player) & (s.match_id == match))]
+    his = s.head(1).assign(player_id=player, match_id=match, shot_index=999.0, xg=0.0032)
+    raw_2627.shots = pd.concat([others, his], ignore_index=True)
+    assert "xg is blank" not in problems(raw_2627, small_cfg)
+    built = build_season(raw_2627, small_cfg).tables["fact_player_match"]
+    assert built.xg[(built.player_id == player) & (built.match_id == match)].tolist() == [0.0]
 
 
 def test_check_references_uses_the_configured_tag(raw_2627: RawSeason, small_cfg: dict) -> None:

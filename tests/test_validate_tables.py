@@ -10,7 +10,7 @@ from fpl.clean import build_season
 from fpl.ingest import RawSeason
 from fpl.validate import ValidationError, check_match_ids_disjoint, check_rule15_guards
 from fpl.validate_tables import validate_tables
-from helpers import FILL, pms_frame, pms_row
+from helpers import FILL, blank_frame, pms_frame, pms_row
 
 # ---- rule 15 guards ----------------------------------------------------------------------------
 
@@ -38,6 +38,29 @@ def test_guard_fails_on_a_blank_xg_beside_shots_but_not_beside_none() -> None:
     assert check_rule15_guards(ok, "tackles", FILL) == []
     bad = pms_frame([pms_row(1, "m", 90.0), pms_row(2, "m", 90.0, xg=np.nan, total_shots=3.0)])
     assert any("xg" in p and "total_shots" in p for p in check_rule15_guards(bad, "tackles", FILL))
+
+
+def shot(player_id: int, xg: float, match_id: str = "m") -> dict:
+    return {"player_id": player_id, "match_id": match_id, "xg": xg}
+
+
+@pytest.mark.parametrize(("total_shots", "shots", "passes"), [
+    (1.0, [shot(2, 0.0032)], True),
+    (2.0, [shot(2, 0.002), shot(2, 0.002)], True),
+    (1.0, [shot(2, 0.005)], False),  # rounds to 0.01, so upstream would have written it
+    (2.0, [shot(2, 0.003), shot(2, 0.003)], False),  # small each, not together
+    (2.0, [shot(2, 0.0032)], False),  # a shot is not listed
+    (1.0, [shot(2, np.nan)], False),
+    (1.0, [shot(3, 0.0032), shot(2, 0.0032, "other")], False),  # not his, not this match
+    (1.0, [], False),
+])
+def test_guard_accepts_a_blank_xg_only_when_his_listed_shots_round_to_zero(
+    total_shots: float, shots: list[dict], passes: bool
+) -> None:
+    pms = pms_frame([pms_row(1, "m", 90.0), pms_row(2, "m", 90.0, xg=np.nan,
+                                                     total_shots=total_shots)])
+    out = check_rule15_guards(pms, "tackles", FILL, blank_frame("shots", shots), 0.005)
+    assert (out == []) is passes
 
 
 def test_guards_ignore_an_empty_frame() -> None:
